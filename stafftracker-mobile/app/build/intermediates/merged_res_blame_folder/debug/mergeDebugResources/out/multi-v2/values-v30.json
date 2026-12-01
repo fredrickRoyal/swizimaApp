@@ -1,0 +1,19 @@
+{
+    "logs": [
+        {
+            "outputFile": "com.swizima.stafftracker.app-mergeDebugResources-45:/values-v30/values-v30.xml",
+            "map": [
+                {
+                    "source": "/home/kasoma/.gradle/caches/9.6.0/transforms/7f5d11d060d49ee9e709ab9aa20c348b/transformed/material3/res/values-v30/values-v30.xml",
+                    "from": {
+                        "startLines": "2",
+                        "startColumns": "4",
+                        "startOffsets": "55",
+                        "endColumns": "72",
+                        "endOffsets": "123"
+                    }
+                }
+            ]
+        }
+    ]
+}

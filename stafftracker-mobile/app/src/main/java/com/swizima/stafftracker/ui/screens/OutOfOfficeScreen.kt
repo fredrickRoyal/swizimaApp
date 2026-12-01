@@ -15,14 +15,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -58,9 +59,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.swizima.stafftracker.data.OutOfOfficeNotification
@@ -77,7 +80,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OutOfOfficeScreen(
-    profile: StaffProfile = StaffProfile("9146152c-3396-4869-b978-8aa55f42999a", "Tamale Mark", "marktamale99@gmail.com", "+256775289002", "STAFF_OFFICER", "STAFF_OFFICER", "Department of Refugees", "Office of the Prime Minister"),
+    profile: StaffProfile,
     defaultFilter: String = "ACTIVE_PENDING",
     onNavigateToCreate: () -> Unit,
     onNavigateToDetails: (String) -> Unit,
@@ -98,7 +101,7 @@ fun OutOfOfficeScreen(
     var expandedFilterDropdown by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
-    var pendingDecisionTarget by remember { mutableStateOf<Pair<OutOfOfficeNotification, String>?>(null) } // Pair(notification, "ACCEPTED" or "REJECTED")
+    var pendingDecisionTarget by remember { mutableStateOf<Pair<OutOfOfficeNotification, String>?>(null) }
 
     fun refreshData() {
         scope.launch {
@@ -127,23 +130,35 @@ fun OutOfOfficeScreen(
         refreshTrigger++
     }
 
-    val filteredNotifications = remember(selectedFilter, searchQuery, refreshTrigger, OutOfOfficeRepository.notifications.toList()) {
+    val filteredNotifications = remember(selectedFilter, searchQuery, refreshTrigger, OutOfOfficeRepository.notifications.size) {
+        val baseList = if (selectedFilter == "MY_REQUESTS") {
+            OutOfOfficeRepository.notifications
+        } else {
+            OutOfOfficeRepository.notifications.filter { 
+                it.staffMemberId == profile.staffId || it.officerName.equals(profile.fullName, ignoreCase = true) 
+            }
+        }
+        
         val statusFiltered = when (selectedFilter) {
-            "MY_REQUESTS" -> OutOfOfficeRepository.notifications.filter {
-                it.unitHeadSupervisorId == profile.staffId ||
-                it.unitHeadName.equals(profile.fullName, ignoreCase = true) ||
-                it.status == OutOfOfficeStatus.PENDING_APPROVAL ||
-                it.unitHeadApprovalStatus == UnitHeadApprovalStatus.PENDING_UNIT_HEAD
+            "MY_REQUESTS" -> baseList.filter {
+                (it.unitHeadSupervisorId == profile.staffId ||
+                        it.unitHeadName.equals(profile.fullName, ignoreCase = true) ||
+                        it.status == OutOfOfficeStatus.PENDING_APPROVAL ||
+                        it.unitHeadApprovalStatus == UnitHeadApprovalStatus.PENDING_UNIT_HEAD) &&
+                        (it.unitHeadApprovalStatus == UnitHeadApprovalStatus.PENDING_UNIT_HEAD || it.status == OutOfOfficeStatus.PENDING_APPROVAL)
             }
-            "ACTIVE_PENDING" -> OutOfOfficeRepository.notifications.filter {
-                it.status == OutOfOfficeStatus.ACTIVE_AWAY ||
+            "ACTIVE_PENDING" -> baseList.filter {
                 it.status == OutOfOfficeStatus.PENDING_APPROVAL ||
-                it.status == OutOfOfficeStatus.APPROVED
+                        it.unitHeadApprovalStatus == UnitHeadApprovalStatus.PENDING_UNIT_HEAD ||
+                        it.status == OutOfOfficeStatus.ACTIVE_AWAY ||
+                        it.status == OutOfOfficeStatus.APPROVED
             }
-            "AWAY" -> OutOfOfficeRepository.notifications.filter { it.status == OutOfOfficeStatus.ACTIVE_AWAY }
-            "PENDING" -> OutOfOfficeRepository.notifications.filter { it.status == OutOfOfficeStatus.PENDING_APPROVAL }
-            "RETURNED" -> OutOfOfficeRepository.notifications.filter { it.status == OutOfOfficeStatus.RETURNED || it.reportBack != null }
-            else -> OutOfOfficeRepository.notifications
+            "AWAY" -> baseList.filter { it.status == OutOfOfficeStatus.ACTIVE_AWAY }
+            "PENDING" -> baseList.filter {
+                it.status == OutOfOfficeStatus.PENDING_APPROVAL || it.unitHeadApprovalStatus == UnitHeadApprovalStatus.PENDING_UNIT_HEAD
+            }
+            "RETURNED" -> baseList.filter { it.status == OutOfOfficeStatus.RETURNED || it.reportBack != null }
+            else -> baseList
         }
 
         if (searchQuery.isBlank()) {
@@ -152,10 +167,10 @@ fun OutOfOfficeScreen(
             val q = searchQuery.trim().lowercase()
             statusFiltered.filter { item ->
                 item.destination.lowercase().contains(q) ||
-                item.referenceNumber.lowercase().contains(q) ||
-                item.hostOrganization.lowercase().contains(q) ||
-                item.purpose.lowercase().contains(q) ||
-                item.officerName.lowercase().contains(q)
+                        item.referenceNumber.lowercase().contains(q) ||
+                        item.hostOrganization.lowercase().contains(q) ||
+                        item.purpose.lowercase().contains(q) ||
+                        item.officerName.lowercase().contains(q)
             }
         }
     }
@@ -214,12 +229,14 @@ fun OutOfOfficeScreen(
 
     Scaffold(
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = onNavigateToCreate,
-                containerColor = NavyPrimary,
-                contentColor = Color.White
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Record Out-of-Office")
+            if (selectedFilter != "MY_REQUESTS") {
+                FloatingActionButton(
+                    onClick = onNavigateToCreate,
+                    containerColor = NavyPrimary,
+                    contentColor = Color.White
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Record Out-of-Office")
+                }
             }
         }
     ) { innerPadding ->
@@ -242,25 +259,11 @@ fun OutOfOfficeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text(
-                            text = if (selectedFilter == "MY_REQUESTS") "Staff Requests (Supervisor Approvals)" else "My Notifications",
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                            color = TextPrimaryNavy
-                        )
-                        Text(
-                            text = when (selectedFilter) {
-                                "MY_REQUESTS" -> "Staff requests pending supervisor review (${filteredNotifications.size})"
-                                "ACTIVE_PENDING" -> "Active & pending requests (${filteredNotifications.size})"
-                                "AWAY" -> "Currently away (${filteredNotifications.size})"
-                                "PENDING" -> "Pending approval (${filteredNotifications.size})"
-                                "RETURNED" -> "Returned & reported (${filteredNotifications.size})"
-                                else -> "All notifications (${filteredNotifications.size})"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = if (selectedFilter == "MY_REQUESTS") "Out of office notifications" else "My Notifications",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = TextPrimaryNavy
+                    )
 
                     IconButton(onClick = { refreshData() }) {
                         if (isRefreshing) {
@@ -307,7 +310,7 @@ fun OutOfOfficeScreen(
                         onExpandedChange = { expandedFilterDropdown = !expandedFilterDropdown }
                     ) {
                         val selectedLabel = when (selectedFilter) {
-                            "MY_REQUESTS" -> "Staff Requests"
+                            "MY_REQUESTS" -> "Out of Office Notifications"
                             "ACTIVE_PENDING" -> "Active & Pending"
                             "AWAY" -> "Currently Away"
                             "PENDING" -> "Pending Approval"
@@ -341,7 +344,7 @@ fun OutOfOfficeScreen(
                         ) {
                             val filterOptions = mutableListOf<Pair<String, String>>()
                             if (isSupervisor) {
-                                filterOptions.add("MY_REQUESTS" to "Staff Requests (Approvals)")
+                                filterOptions.add("MY_REQUESTS" to "Out of Office Notifications")
                             }
                             filterOptions.addAll(
                                 listOf(
@@ -365,12 +368,12 @@ fun OutOfOfficeScreen(
                     }
                 }
 
-                // Notifications List
+                // Notifications List (Simplified WhatsApp / Gmail Feed Style)
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (filteredNotifications.isEmpty()) {
                         Box(
@@ -392,133 +395,136 @@ fun OutOfOfficeScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onNavigateToDetails(notification.id) },
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = CardDefaults.cardColors(containerColor = Color.White),
                             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                // Header Row: Avatar + Staff Name + Status Badge
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = NavyPrimaryContainer
+                                    val initials = notification.officerName
+                                        .trim()
+                                        .split("\\s+".toRegex())
+                                        .take(2)
+                                        .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+                                        .joinToString("")
+                                        .ifBlank { "O" }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(CircleShape)
+                                            .background(NavyPrimaryContainer),
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            text = notification.engagementType.label,
-                                            style = MaterialTheme.typography.labelSmall,
+                                            text = initials,
                                             fontWeight = FontWeight.Bold,
                                             color = Color.White,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            fontSize = 15.sp
                                         )
                                     }
 
-                                    val (statusBg, statusColor) = when (notification.status) {
-                                        OutOfOfficeStatus.ACTIVE_AWAY -> Color(0xFFE3F2FD) to Color(0xFF1565C0)
-                                        OutOfOfficeStatus.PENDING_APPROVAL -> Color(0xFFFFF3E0) to Color(0xFFE65100)
-                                        OutOfOfficeStatus.APPROVED -> Color(0xFFE8F5E9) to Color(0xFF2E7D32)
-                                        OutOfOfficeStatus.RETURNED -> Color(0xFFF3E5F5) to Color(0xFF7B1FA2)
-                                        else -> Color.LightGray to Color.DarkGray
-                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
 
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = statusBg
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = notification.status.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = statusColor,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            text = notification.officerName.ifBlank { "Staff Officer" },
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = TextPrimaryNavy
                                         )
-                                    }
-                                }
 
-                                Text(notification.destination, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = TextPrimaryNavy)
-                                Text("Officer: ${notification.officerName} · Host: ${notification.hostOrganization}", style = MaterialTheme.typography.bodySmall, color = TextPrimaryNavy)
+                                        val (statusBg, statusColor) = when (notification.status) {
+                                            OutOfOfficeStatus.ACTIVE_AWAY -> Color(0xFFE3F2FD) to Color(0xFF1565C0)
+                                            OutOfOfficeStatus.PENDING_APPROVAL -> Color(0xFFFFF3E0) to Color(0xFFE65100)
+                                            OutOfOfficeStatus.APPROVED -> Color(0xFFE8F5E9) to Color(0xFF2E7D32)
+                                            OutOfOfficeStatus.RETURNED -> Color(0xFFF3E5F5) to Color(0xFF7B1FA2)
+                                            else -> Color.LightGray to Color.DarkGray
+                                        }
 
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.DateRange, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Dates: ${notification.startDate} to ${notification.endDate}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-
-                                Text("Purpose: ${notification.purpose}", style = MaterialTheme.typography.bodySmall)
-
-                                if (notification.attendingWithOthers && notification.attendingOfficers.isNotEmpty()) {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = statusBg
                                         ) {
-                                            Icon(Icons.Default.Group, contentDescription = null, tint = NavyPrimary, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Co-Attending: ${notification.attendingOfficers.joinToString { it.name }}", style = MaterialTheme.typography.labelSmall)
+                                            Text(
+                                                text = notification.status.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = statusColor,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
                                         }
                                     }
                                 }
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Ref: ${notification.referenceNumber}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = if (notification.unitHeadApprovalStatus == UnitHeadApprovalStatus.ACCEPTED) Color(0xFFE8F5E9) else Color(0xFFFFF3E0)
-                                    ) {
-                                        Text(
-                                            text = "Supervisor: ${notification.unitHeadName ?: "Unit Head"} (${notification.unitHeadApprovalStatus.label})",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (notification.unitHeadApprovalStatus == UnitHeadApprovalStatus.ACCEPTED) Color(0xFF2E7D32) else Color(0xFFE65100),
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
+                                // Purpose
+                                Text(
+                                    text = "Purpose: ${notification.purpose}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimaryNavy,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+
+                                // Period (Date Range)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.DateRange, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Period: ${notification.startDate} to ${notification.endDate}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
 
-                                // Action Buttons (Supervisor Decision OR View Report Back / Submit Report)
+                                // Action Buttons (Accept / Reject for Supervisor)
                                 if (isSupervisor && notification.unitHeadApprovalStatus == UnitHeadApprovalStatus.PENDING_UNIT_HEAD) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 2.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Button(
-                                            onClick = {
-                                                pendingDecisionTarget = notification to "ACCEPTED"
-                                            },
+                                            onClick = { pendingDecisionTarget = notification to "ACCEPTED" },
                                             modifier = Modifier.weight(1f),
                                             shape = RoundedCornerShape(10.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreen)
                                         ) {
-                                            Text("Accept Request", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                            Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Accept", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                         }
 
                                         Button(
-                                            onClick = {
-                                                pendingDecisionTarget = notification to "REJECTED"
-                                            },
+                                            onClick = { pendingDecisionTarget = notification to "REJECTED" },
                                             modifier = Modifier.weight(1f),
                                             shape = RoundedCornerShape(10.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
                                         ) {
-                                            Text("Reject", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                            Icon(Icons.Default.Close, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Reject", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                         }
                                     }
                                 } else if (notification.reportBack != null || notification.status == OutOfOfficeStatus.RETURNED) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 2.dp),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Button(
@@ -534,7 +540,9 @@ fun OutOfOfficeScreen(
                                     }
                                 } else {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 2.dp),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         if (notification.staffMemberId == profile.staffId || notification.officerName.equals(profile.fullName, ignoreCase = true)) {

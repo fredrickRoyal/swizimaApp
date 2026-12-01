@@ -1,0 +1,4 @@
+com.swizima.stafftracker
+drawable ic_stafftrack_logo
+string app_name
+style Theme_StaffTracker

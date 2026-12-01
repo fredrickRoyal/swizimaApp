@@ -301,6 +301,7 @@ export const OTHER_DUTY_STATION_OPTION = 'Other (Specify)';
 
 export type UserSystemRole =
   | 'SUPER_ADMIN'
+  | 'OVERALL_HEAD'
   | 'DEPARTMENT_HEAD'
   | 'DESK_OFFICER'
   | 'STAFF_OFFICER';
@@ -331,6 +332,7 @@ export interface SystemUserAccount {
 
 export const USER_ROLE_LABELS: Record<UserSystemRole, string> = {
   SUPER_ADMIN: 'Super Administrator',
+  OVERALL_HEAD: 'Overall Head',
   DEPARTMENT_HEAD: 'Department / Unit Head',
   DESK_OFFICER: 'Desk Officer / Commandant',
   STAFF_OFFICER: 'Staff Officer',
@@ -441,6 +443,23 @@ export interface NotificationChannelConfig {
   supervisorAlertEnabled: boolean;
   displayOrder: number;
   updatedAt: string;
+}
+
+export interface MobileAppRelease {
+  id: string;
+  appName: string;
+  versionName: string;
+  versionCode?: number;
+  originalFilename: string;
+  fileSizeBytes: number;
+  sha256Checksum?: string;
+  releaseNotes?: string;
+  published: boolean;
+  publishedAt?: string;
+  uploadedBy?: string;
+  downloadUrl: string;
+  createdAt: string;
+  updatedAt?: string;
 }
 
 

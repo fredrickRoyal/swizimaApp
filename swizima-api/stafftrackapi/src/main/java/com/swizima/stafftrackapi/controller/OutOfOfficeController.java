@@ -10,6 +10,7 @@ import com.swizima.stafftrackapi.dto.UnitHeadDecisionRequest;
 import com.swizima.stafftrackapi.entity.enums.EngagementType;
 import com.swizima.stafftrackapi.entity.enums.OutOfOfficeStatus;
 import com.swizima.stafftrackapi.entity.enums.SupervisorConfirmationStatus;
+import com.swizima.stafftrackapi.entity.enums.UnitHeadApprovalStatus;
 import com.swizima.stafftrackapi.service.OutOfOfficeService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -113,6 +114,57 @@ public class OutOfOfficeController {
             @Valid @RequestBody UnitHeadDecisionRequest request) {
         return ResponseEntity.ok(outOfOfficeService.reviewByUnitHead(
                 id, request.decision(), request.reviewedBy(), request.comment()));
+    }
+
+    public record OpenDecisionRequest(String reviewedBy, String comment) {
+    }
+
+    @RequestMapping(
+            value = "/{id}/accept",
+            method = {
+                    org.springframework.web.bind.annotation.RequestMethod.POST,
+                    org.springframework.web.bind.annotation.RequestMethod.PUT,
+                    org.springframework.web.bind.annotation.RequestMethod.PATCH
+            }
+    )
+    @Operation(summary = "Open endpoint (no authentication required) to Accept an Out-of-Office Notification")
+    public ResponseEntity<OutOfOfficeNotificationResponse> acceptNotificationOpen(
+            @PathVariable UUID id,
+            @RequestParam(required = false) String reviewedBy,
+            @RequestParam(required = false) String comment,
+            @RequestBody(required = false) OpenDecisionRequest body) {
+        String actor = (reviewedBy != null && !reviewedBy.isBlank())
+                ? reviewedBy
+                : (body != null ? body.reviewedBy() : null);
+        String note = (comment != null && !comment.isBlank())
+                ? comment
+                : (body != null ? body.comment() : null);
+        return ResponseEntity.ok(
+                outOfOfficeService.reviewByUnitHead(id, UnitHeadApprovalStatus.ACCEPTED, actor, note));
+    }
+
+    @RequestMapping(
+            value = "/{id}/reject",
+            method = {
+                    org.springframework.web.bind.annotation.RequestMethod.POST,
+                    org.springframework.web.bind.annotation.RequestMethod.PUT,
+                    org.springframework.web.bind.annotation.RequestMethod.PATCH
+            }
+    )
+    @Operation(summary = "Open endpoint (no authentication required) to Reject an Out-of-Office Notification")
+    public ResponseEntity<OutOfOfficeNotificationResponse> rejectNotificationOpen(
+            @PathVariable UUID id,
+            @RequestParam(required = false) String reviewedBy,
+            @RequestParam(required = false) String comment,
+            @RequestBody(required = false) OpenDecisionRequest body) {
+        String actor = (reviewedBy != null && !reviewedBy.isBlank())
+                ? reviewedBy
+                : (body != null ? body.reviewedBy() : null);
+        String note = (comment != null && !comment.isBlank())
+                ? comment
+                : (body != null ? body.comment() : null);
+        return ResponseEntity.ok(
+                outOfOfficeService.reviewByUnitHead(id, UnitHeadApprovalStatus.REJECTED, actor, note));
     }
 
     @PostMapping("/{id}/report-back")

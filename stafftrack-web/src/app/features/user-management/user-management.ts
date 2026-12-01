@@ -961,6 +961,7 @@ export class UserManagement {
   protected readonly statusLabels = USER_STATUS_LABELS;
   protected readonly roles: UserSystemRole[] = [
     'SUPER_ADMIN',
+    'OVERALL_HEAD',
     'DEPARTMENT_HEAD',
     'DESK_OFFICER',
     'STAFF_OFFICER',
@@ -1156,6 +1157,8 @@ export class UserManagement {
     switch (role) {
       case 'SUPER_ADMIN':
         return 'badge badge-purple';
+      case 'OVERALL_HEAD':
+        return 'badge badge-success';
       case 'DEPARTMENT_HEAD':
         return 'badge badge-info';
       case 'DESK_OFFICER':

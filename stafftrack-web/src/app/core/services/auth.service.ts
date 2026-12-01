@@ -104,6 +104,7 @@ export class AuthService {
     const rawRole = (sess.systemRole || sess.role || '').trim().toUpperCase().replace(/\s+/g, '_');
     if (
       rawRole === 'SUPER_ADMIN' ||
+      rawRole === 'OVERALL_HEAD' ||
       rawRole === 'DEPARTMENT_HEAD' ||
       rawRole === 'DESK_OFFICER' ||
       rawRole === 'STAFF_OFFICER'
@@ -143,6 +144,19 @@ export class AuthService {
       raw === 'UNIT_HEAD' ||
       raw === 'DEPARTMENT_UNIT_HEAD'
     );
+  });
+
+  readonly isOverallHead = computed<boolean>(() => {
+    if (!this.isAuthenticated()) return false;
+    if (this.resolvedSystemRole() === 'OVERALL_HEAD') {
+      return true;
+    }
+    const sess = this.session();
+    const raw = (sess?.systemRole || sess?.role || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[\s/\-]+/g, '_');
+    return raw === 'OVERALL_HEAD';
   });
 
   canViewOutOfOfficeRecord(item: OutOfOfficeNotification): boolean {
@@ -195,6 +209,9 @@ export class AuthService {
 
   canReviewAsUnitHead(item: OutOfOfficeNotification): boolean {
     if (!this.isAuthenticated()) return false;
+    if (this.isOverallHead()) {
+      return this.isAssignedUnitHeadForRecord(item);
+    }
     if (!this.isStaffOfficer()) {
       return true;
     }
@@ -307,31 +324,34 @@ export class AuthService {
 
   private completeLocalSignIn(current: OtpChallenge): void {
     const officer = this.resolveOfficerFromStore(current.identifier);
-    const fullName = officer.fullName || current.fullName || 'Kasoma Fredrick';
+    if (!officer.ok) {
+      return;
+    }
+    const fullName = officer.fullName || current.fullName || 'User';
     const initials =
       fullName
         .split(/\s+/)
         .filter(Boolean)
         .slice(0, 2)
         .map((part) => part[0]?.toUpperCase() ?? '')
-        .join('') || 'FK';
+        .join('') || 'US';
 
     this.store.recordUserLogin(current.identifier);
 
     const session: StaffSession = {
-      id: officer.id || 'USR-FREDRICK-001',
+      id: officer.id || '',
       staffId: officer.staffId,
       fullName,
       initials,
       email: officer.email,
       phone: officer.phone,
-      role: officer.role || 'Principal Officer',
+      role: officer.role || 'Officer',
       designation: officer.designation,
-      department: officer.department || 'Department of Refugees',
-      dutyStation: officer.dutyStation || 'DOR-Kampala',
-      organisationId: officer.organisationId || 'ORG-OPM-001',
-      organisationName: officer.organisationName || 'Office of the Prime Minister (OPM)',
-      organisationCode: officer.organisationCode || 'OPM',
+      department: officer.department || '',
+      dutyStation: officer.dutyStation || '',
+      organisationId: officer.organisationId || '',
+      organisationName: officer.organisationName || '',
+      organisationCode: officer.organisationCode || '',
       identifier: current.identifier,
       loginMode: current.loginMode,
       signedInAt: new Date().toISOString(),
@@ -471,32 +491,9 @@ export class AuthService {
         designation: matchedStaff.designation,
         department: matchedStaff.department,
         dutyStation: matchedStaff.dutyStation,
-        organisationId: defaultOrg?.id || 'ORG-OPM-001',
-        organisationName: defaultOrg?.name || 'Office of the Prime Minister (OPM)',
-        organisationCode: defaultOrg?.code || 'OPM',
-      };
-    }
-
-    // Default fallback for seeded Kasoma Fredrick even before store finishes initial HTTP fetch
-    if (
-      lower === 'kfredrick35@gmail.com' ||
-      lower === 'fredrick.kasoma@opm.go.ug' ||
-      normPhone === '256700408387' ||
-      normPhone === '256772408387'
-    ) {
-      return {
-        ok: true,
-        id: 'USR-FREDRICK-001',
-        fullName: 'Kasoma Fredrick',
-        email: 'kfredrick35@gmail.com',
-        phone: '+256 700 408 387',
-        role: 'Principal Officer',
-        designation: 'Principal Officer',
-        department: 'Department of Refugees',
-        dutyStation: 'DOR-Kampala',
-        organisationId: 'ORG-OPM-001',
-        organisationName: 'Office of the Prime Minister (OPM)',
-        organisationCode: 'OPM',
+        organisationId: defaultOrg?.id || '',
+        organisationName: defaultOrg?.name || '',
+        organisationCode: defaultOrg?.code || '',
       };
     }
 

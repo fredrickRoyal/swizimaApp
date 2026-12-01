@@ -15,6 +15,7 @@ import com.swizima.stafftrackapi.entity.ReportBackAttachment;
 import com.swizima.stafftrackapi.entity.ReportBackManagementAction;
 import com.swizima.stafftrackapi.entity.Supervisor;
 import com.swizima.stafftrackapi.entity.SupervisorConfirmation;
+import com.swizima.stafftrackapi.entity.UserAccount;
 import com.swizima.stafftrackapi.entity.enums.AttachmentKind;
 import com.swizima.stafftrackapi.entity.enums.EngagementType;
 import com.swizima.stafftrackapi.entity.enums.OutOfOfficeStatus;
@@ -26,6 +27,7 @@ import com.swizima.stafftrackapi.exception.ResourceNotFoundException;
 import com.swizima.stafftrackapi.repository.OutOfOfficeNotificationRepository;
 import com.swizima.stafftrackapi.repository.OutOfOfficeReportBackRepository;
 import com.swizima.stafftrackapi.repository.SupervisorRepository;
+import com.swizima.stafftrackapi.repository.UserAccountRepository;
 import com.swizima.stafftrackapi.service.OutOfOfficeService;
 import com.swizima.stafftrackapi.service.SupervisorNotificationService;
 import lombok.RequiredArgsConstructor;
@@ -52,6 +54,7 @@ public class OutOfOfficeServiceImpl implements OutOfOfficeService {
     private final OutOfOfficeNotificationRepository notificationRepository;
     private final OutOfOfficeReportBackRepository reportBackRepository;
     private final SupervisorRepository supervisorRepository;
+    private final UserAccountRepository userAccountRepository;
     private final SupervisorNotificationService supervisorNotificationService;
 
     @Override
@@ -138,13 +141,39 @@ public class OutOfOfficeServiceImpl implements OutOfOfficeService {
         }
 
         OutOfOfficeNotification notification = findNotification(id);
+        String trimmedComment = comment != null && !comment.isBlank() ? comment.trim() : null;
+        UnitHeadApprovalStatus existingDecision = notification.getUnitHeadApprovalStatus();
+
+        // One-time decision lock: once ACCEPTED or REJECTED, block switching to the opposite decision
+        if (existingDecision == UnitHeadApprovalStatus.ACCEPTED
+                || existingDecision == UnitHeadApprovalStatus.REJECTED) {
+            if (existingDecision != decision) {
+                String label = existingDecision == UnitHeadApprovalStatus.ACCEPTED ? "Accepted" : "Rejected";
+                throw new BusinessRuleException(
+                        "Out-of-Office Notification (" + notification.getReferenceNumber()
+                                + ") has already been " + label + " and can no longer be changed.");
+            }
+            boolean changed = false;
+            if (trimmedComment != null && !trimmedComment.equals(notification.getUnitHeadComment())) {
+                notification.setUnitHeadComment(trimmedComment);
+                changed = true;
+            }
+            if (reviewedBy != null && !reviewedBy.isBlank()
+                    && !reviewedBy.trim().equals(notification.getUnitHeadReviewedBy())) {
+                notification.setUnitHeadReviewedBy(reviewedBy.trim());
+                changed = true;
+            }
+            return OutOfOfficeNotificationResponse.from(
+                    changed ? notificationRepository.save(notification) : notification);
+        }
+
         LocalDateTime now = LocalDateTime.now();
         String actor = firstNonBlank(reviewedBy, firstNonBlank(notification.getUnitHeadName(), "Unit Head"));
 
         notification.setUnitHeadApprovalStatus(decision);
         notification.setUnitHeadReviewedAt(now);
         notification.setUnitHeadReviewedBy(actor);
-        notification.setUnitHeadComment(comment != null && !comment.isBlank() ? comment.trim() : null);
+        notification.setUnitHeadComment(trimmedComment);
 
         if (notification.getSupervisorConfirmations() != null) {
             for (SupervisorConfirmation sc : notification.getSupervisorConfirmations()) {
@@ -176,6 +205,7 @@ public class OutOfOfficeServiceImpl implements OutOfOfficeService {
 
             OutOfOfficeNotification saved = notificationRepository.save(notification);
             supervisorNotificationService.notifyOverallHeadsAfterUnitHeadAcceptance(saved);
+            supervisorNotificationService.notifyOfficerOfUnitHeadDecision(saved);
             return OutOfOfficeNotificationResponse.from(saved);
         }
 
@@ -183,7 +213,9 @@ public class OutOfOfficeServiceImpl implements OutOfOfficeService {
         notification.setSupervisorConfirmationStatus(SupervisorConfirmationStatus.SEEN);
         notification.setSupervisorSeenAt(now);
         notification.setSupervisorConfirmedBy(actor);
-        return OutOfOfficeNotificationResponse.from(notificationRepository.save(notification));
+        OutOfOfficeNotification saved = notificationRepository.save(notification);
+        supervisorNotificationService.notifyOfficerOfUnitHeadDecision(saved);
+        return OutOfOfficeNotificationResponse.from(saved);
     }
 
     @Override
@@ -236,7 +268,8 @@ public class OutOfOfficeServiceImpl implements OutOfOfficeService {
             return false;
         }
         String norm = raw.trim().toUpperCase(Locale.ROOT).replaceAll("[\\s/\\-]+", "_");
-        return "DEPARTMENT_HEAD".equals(norm)
+        return "OVERALL_HEAD".equals(norm)
+                || "DEPARTMENT_HEAD".equals(norm)
                 || "UNIT_HEAD".equals(norm)
                 || "DEPARTMENT_UNIT_HEAD".equals(norm);
     }
@@ -258,15 +291,39 @@ public class OutOfOfficeServiceImpl implements OutOfOfficeService {
     }
 
     private int attachOverallHeadConfirmations(OutOfOfficeNotification notification, boolean clearExisting) {
-        List<Supervisor> overallSupervisors = supervisorRepository
+        List<Supervisor> overallSupervisors = new ArrayList<>(
+                supervisorRepository
+                        .findAllByRecordStatusNotOrderByCreatedAtDesc(RecordStatus.DELETED)
+                        .stream()
+                        .filter(s -> !"INACTIVE".equalsIgnoreCase(s.getStatus()))
+                        .filter(s -> {
+                            String cat = s.getCategory();
+                            return cat == null || cat.isBlank() || "OVERALL_HEAD".equalsIgnoreCase(cat.trim());
+                        })
+                        .toList()
+        );
+
+        List<UserAccount> overallHeadUsers = userAccountRepository
                 .findAllByRecordStatusNotOrderByCreatedAtDesc(RecordStatus.DELETED)
                 .stream()
-                .filter(s -> !"INACTIVE".equalsIgnoreCase(s.getStatus()))
-                .filter(s -> {
-                    String cat = s.getCategory();
-                    return cat == null || cat.isBlank() || "OVERALL_HEAD".equalsIgnoreCase(cat.trim());
-                })
+                .filter(u -> !"SUSPENDED".equalsIgnoreCase(u.getStatus())
+                        && "OVERALL_HEAD".equalsIgnoreCase(u.getRole()))
                 .toList();
+
+        for (UserAccount u : overallHeadUsers) {
+            boolean dupEmail = u.getEmail() != null && overallSupervisors.stream()
+                    .anyMatch(s -> s.getEmail() != null && s.getEmail().equalsIgnoreCase(u.getEmail()));
+            if (!dupEmail) {
+                overallSupervisors.add(Supervisor.builder()
+                        .id(u.getId())
+                        .name(u.getFullName())
+                        .email(u.getEmail())
+                        .phone(u.getPhone())
+                        .category("OVERALL_HEAD")
+                        .status("ACTIVE")
+                        .build());
+            }
+        }
 
         if (clearExisting) {
             notification.getSupervisorConfirmations().clear();

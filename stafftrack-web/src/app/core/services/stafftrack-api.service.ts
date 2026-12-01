@@ -5,6 +5,7 @@ import {
   ActivationStatus,
   ClientUserLink,
   EngagementType,
+  MobileAppRelease,
   NotificationChannelConfig,
   NotificationSupervisor,
   Organisation,
@@ -272,11 +273,24 @@ export class StaffTrackApiService {
   private readonly http = inject(HttpClient);
   private readonly urls = resolveBaseUrls();
   private readonly filesUrls = resolveFilesApiBaseUrls();
+  private preferFallback = false;
+  private preferFilesFallback = false;
+
+  private activeBaseUrl(): string {
+    return this.preferFallback ? this.urls.fallback : this.urls.primary;
+  }
+
+  private activeFilesBaseUrl(): string {
+    return this.preferFilesFallback ? this.filesUrls.fallback : this.filesUrls.primary;
+  }
 
   private withFallback<T>(
     requestFn: (baseUrl: string) => Observable<T>,
     allowRetryOn404 = false
   ): Observable<T> {
+    if (this.preferFallback && this.urls.fallback !== this.urls.primary) {
+      return requestFn(this.urls.fallback);
+    }
     return requestFn(this.urls.primary).pipe(
       catchError((err) => {
         // Fallback to secondary URL on connection/CORS error (status 0) or gateway 502/503/504
@@ -289,6 +303,9 @@ export class StaffTrackApiService {
             err.status === 503 ||
             err.status === 504)
         ) {
+          if (err.status === 0 || err.status === 502 || err.status === 503 || err.status === 504) {
+            this.preferFallback = true;
+          }
           return requestFn(this.urls.fallback);
         }
         return throwError(() => err);
@@ -299,6 +316,9 @@ export class StaffTrackApiService {
   private withFilesFallback<T>(
     requestFn: (baseUrl: string) => Observable<T>
   ): Observable<T> {
+    if (this.preferFilesFallback && this.filesUrls.fallback !== this.filesUrls.primary) {
+      return requestFn(this.filesUrls.fallback);
+    }
     return requestFn(this.filesUrls.primary).pipe(
       catchError((err) => {
         if (
@@ -310,6 +330,9 @@ export class StaffTrackApiService {
             err.status === 503 ||
             err.status === 504)
         ) {
+          if (err.status === 0 || err.status === 502 || err.status === 503 || err.status === 504) {
+            this.preferFilesFallback = true;
+          }
           return requestFn(this.filesUrls.fallback);
         }
         return throwError(() => err);
@@ -319,23 +342,23 @@ export class StaffTrackApiService {
 
   // ---------- Files API (General File Attachments - port 8087 / 9080) ----------
   getFilesApiBaseUrl(): string {
-    return this.filesUrls.primary;
+    return this.activeFilesBaseUrl();
   }
 
   getFileDownloadUrl(fileUuid: string): string {
-    return `${this.filesUrls.primary}/download/${encodeURIComponent(fileUuid)}`;
+    return `${this.activeFilesBaseUrl()}/download/${encodeURIComponent(fileUuid)}`;
   }
 
   getFileStreamUrl(fileUuid: string): string {
-    return `${this.filesUrls.primary}/stream/${encodeURIComponent(fileUuid)}`;
+    return `${this.activeFilesBaseUrl()}/stream/${encodeURIComponent(fileUuid)}`;
   }
 
   getFilePreviewUrl(fileUuid: string): string {
-    return `${this.filesUrls.primary}/preview/${encodeURIComponent(fileUuid)}`;
+    return `${this.activeFilesBaseUrl()}/preview/${encodeURIComponent(fileUuid)}`;
   }
 
   getFileThumbnailUrl(fileUuid: string): string {
-    return `${this.filesUrls.primary}/thumbnail/${encodeURIComponent(fileUuid)}`;
+    return `${this.activeFilesBaseUrl()}/thumbnail/${encodeURIComponent(fileUuid)}`;
   }
 
   uploadGeneralAttachment(params: {
@@ -347,9 +370,6 @@ export class StaffTrackApiService {
     subEntityRefId?: string;
     attachmentOrigin?: string;
   }): Observable<FilesApiResponseDto<string>> {
-    const formData = new FormData();
-    formData.append('file', params.file, params.file.name);
-
     const queryParams: Record<string, string> = {
       organisationId: params.organisationId || 'OPM',
       organisationRef: params.organisationId || 'OPM',
@@ -360,11 +380,13 @@ export class StaffTrackApiService {
       attachmentOrigin: params.attachmentOrigin || 'STAFFTRACK_WEB',
     };
 
-    return this.withFilesFallback((base) =>
-      this.http.post<FilesApiResponseDto<string>>(`${base}/upload`, formData, {
+    return this.withFilesFallback((base) => {
+      const formData = new FormData();
+      formData.append('file', params.file, params.file.name);
+      return this.http.post<FilesApiResponseDto<string>>(`${base}/upload`, formData, {
         params: queryParams,
-      })
-    );
+      });
+    });
   }
 
   getFilesByEntityRefId(
@@ -560,6 +582,30 @@ export class StaffTrackApiService {
       this.http.put<OutOfOfficeApiDto>(
         `${base}/out-of-office/${encodeURIComponent(id)}/unit-head-decision`,
         payload
+      )
+    );
+  }
+
+  acceptOutOfOfficeOpen(
+    id: string,
+    payload?: { reviewedBy?: string; comment?: string }
+  ): Observable<OutOfOfficeApiDto> {
+    return this.withFallback((base) =>
+      this.http.put<OutOfOfficeApiDto>(
+        `${base}/out-of-office/${encodeURIComponent(id)}/accept`,
+        payload ?? {}
+      )
+    );
+  }
+
+  rejectOutOfOfficeOpen(
+    id: string,
+    payload?: { reviewedBy?: string; comment?: string }
+  ): Observable<OutOfOfficeApiDto> {
+    return this.withFallback((base) =>
+      this.http.put<OutOfOfficeApiDto>(
+        `${base}/out-of-office/${encodeURIComponent(id)}/reject`,
+        payload ?? {}
       )
     );
   }
@@ -896,6 +942,94 @@ export class StaffTrackApiService {
         `${base}/channel-configs/${encodeURIComponent(channelCode)}`,
         payload
       )
+    );
+  }
+
+  // ---------- Mobile App APK Releases ----------
+  getAllApkReleases(): Observable<MobileAppRelease[]> {
+    return this.withFallback((base) =>
+      this.http.get<MobileAppRelease[]>(`${base}/apk-releases/all`)
+    );
+  }
+
+  uploadApkRelease(params: {
+    file: File;
+    appName?: string;
+    versionName: string;
+    versionCode?: number;
+    releaseNotes?: string;
+    publishImmediately?: boolean;
+    uploadedBy?: string;
+  }): Observable<MobileAppRelease> {
+    return this.withFallback((base) => {
+      const formData = new FormData();
+      formData.append('file', params.file, params.file.name);
+      formData.append('versionName', params.versionName.trim());
+      if (params.appName?.trim()) {
+        formData.append('appName', params.appName.trim());
+      }
+      if (
+        params.versionCode !== undefined &&
+        params.versionCode !== null &&
+        !Number.isNaN(params.versionCode)
+      ) {
+        formData.append('versionCode', String(params.versionCode));
+      }
+      if (params.releaseNotes?.trim()) {
+        formData.append('releaseNotes', params.releaseNotes.trim());
+      }
+      formData.append('publishImmediately', String(Boolean(params.publishImmediately)));
+      if (params.uploadedBy?.trim()) {
+        formData.append('uploadedBy', params.uploadedBy.trim());
+      }
+      return this.http.post<MobileAppRelease>(`${base}/apk-releases/upload`, formData);
+    });
+  }
+
+  updateApkPublishStatus(id: string, published: boolean): Observable<MobileAppRelease> {
+    return this.withFallback((base) =>
+      this.http.put<MobileAppRelease>(
+        `${base}/apk-releases/${encodeURIComponent(id)}/publish`,
+        { published }
+      )
+    );
+  }
+
+  updateApkReleaseMetadata(
+    id: string,
+    payload: {
+      appName?: string;
+      versionName?: string;
+      versionCode?: number;
+      releaseNotes?: string;
+      published?: boolean;
+    }
+  ): Observable<MobileAppRelease> {
+    return this.withFallback((base) =>
+      this.http.put<MobileAppRelease>(
+        `${base}/apk-releases/${encodeURIComponent(id)}`,
+        payload
+      )
+    );
+  }
+
+  deleteApkRelease(id: string): Observable<void> {
+    return this.withFallback((base) =>
+      this.http.delete<void>(`${base}/apk-releases/${encodeURIComponent(id)}`)
+    );
+  }
+
+  getApkDownloadUrl(id: string): string {
+    return `${this.activeBaseUrl()}/apk-releases/${encodeURIComponent(id)}/download`;
+  }
+
+  getLatestPublishedApkDownloadUrl(): string {
+    return `${this.activeBaseUrl()}/apk-releases/latest/download`;
+  }
+
+  getLatestPublishedApkRelease(): Observable<MobileAppRelease> {
+    return this.withFallback((base) =>
+      this.http.get<MobileAppRelease>(`${base}/apk-releases/latest`)
     );
   }
 

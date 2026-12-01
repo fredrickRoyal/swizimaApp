@@ -3,7 +3,6 @@ package com.swizima.stafftracker.ui.screens
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.FlightTakeoff
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.SupervisorAccount
@@ -34,12 +33,12 @@ fun MainScreen(
     onNavigateToReportBack: (String) -> Unit,
     onNavigateToViewReport: (String) -> Unit
 ) {
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-
     val isSupervisor = profile.role.equals("DEPARTMENT_HEAD", ignoreCase = true) ||
             profile.role.equals("UNIT_HEAD", ignoreCase = true) ||
             profile.role.equals("OVERALL_HEAD", ignoreCase = true) ||
             profile.role.equals("SUPER_ADMIN", ignoreCase = true)
+
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
     val navColors = NavigationBarItemDefaults.colors(
         selectedIconColor = Color.White,
@@ -54,62 +53,80 @@ fun MainScreen(
             NavigationBar(
                 containerColor = NavyPrimary
             ) {
-                NavigationBarItem(
-                    icon = { Icon(Icons.Default.Dashboard, contentDescription = "Dashboard") },
-                    label = { Text("Dashboard") },
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    colors = navColors
-                )
-                NavigationBarItem(
-                    icon = { Icon(Icons.Default.FlightTakeoff, contentDescription = "My Notifications") },
-                    label = { Text("My Notifications") },
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    colors = navColors
-                )
                 if (isSupervisor) {
                     NavigationBarItem(
-                        icon = { Icon(Icons.Default.SupervisorAccount, contentDescription = "Staff Requests") },
-                        label = { Text("Staff Requests") },
-                        selected = selectedTab == 3,
-                        onClick = { selectedTab = 3 },
+                        icon = { Icon(Icons.Default.SupervisorAccount, contentDescription = "Out of office notifications") },
+                        label = { Text("Out of office notifications") },
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        colors = navColors
+                    )
+                    NavigationBarItem(
+                        icon = { Icon(Icons.Default.FlightTakeoff, contentDescription = "My Notifications") },
+                        label = { Text("My Notifications") },
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        colors = navColors
+                    )
+                    NavigationBarItem(
+                        icon = { Icon(Icons.Default.Person, contentDescription = "Profile") },
+                        label = { Text("Profile") },
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        colors = navColors
+                    )
+                } else {
+                    NavigationBarItem(
+                        icon = { Icon(Icons.Default.FlightTakeoff, contentDescription = "My Notifications") },
+                        label = { Text("My Notifications") },
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        colors = navColors
+                    )
+                    NavigationBarItem(
+                        icon = { Icon(Icons.Default.Person, contentDescription = "Profile") },
+                        label = { Text("Profile") },
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
                         colors = navColors
                     )
                 }
-                NavigationBarItem(
-                    icon = { Icon(Icons.Default.Person, contentDescription = "Profile") },
-                    label = { Text("Profile") },
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    colors = navColors
-                )
             }
         }
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding)) {
-            when (selectedTab) {
-                0 -> DashboardScreen(
-                    profile = profile,
-                    onNavigateToTab = { tabIdx -> selectedTab = tabIdx }
-                )
-                1 -> OutOfOfficeScreen(
-                    profile = profile,
-                    defaultFilter = "ACTIVE_PENDING",
-                    onNavigateToCreate = onNavigateToCreateOutOfOffice,
-                    onNavigateToDetails = onNavigateToDetails,
-                    onNavigateToReportBack = onNavigateToReportBack,
-                    onNavigateToViewReport = onNavigateToViewReport
-                )
-                3 -> OutOfOfficeScreen(
-                    profile = profile,
-                    defaultFilter = "MY_REQUESTS",
-                    onNavigateToCreate = onNavigateToCreateOutOfOffice,
-                    onNavigateToDetails = onNavigateToDetails,
-                    onNavigateToReportBack = onNavigateToReportBack,
-                    onNavigateToViewReport = onNavigateToViewReport
-                )
-                2 -> ProfileScreen(profile = profile, onLogout = onLogout)
+            if (isSupervisor) {
+                when (selectedTab) {
+                    0 -> OutOfOfficeScreen(
+                        profile = profile,
+                        defaultFilter = "MY_REQUESTS",
+                        onNavigateToCreate = onNavigateToCreateOutOfOffice,
+                        onNavigateToDetails = onNavigateToDetails,
+                        onNavigateToReportBack = onNavigateToReportBack,
+                        onNavigateToViewReport = onNavigateToViewReport
+                    )
+                    1 -> OutOfOfficeScreen(
+                        profile = profile,
+                        defaultFilter = "ACTIVE_PENDING",
+                        onNavigateToCreate = onNavigateToCreateOutOfOffice,
+                        onNavigateToDetails = onNavigateToDetails,
+                        onNavigateToReportBack = onNavigateToReportBack,
+                        onNavigateToViewReport = onNavigateToViewReport
+                    )
+                    2 -> ProfileScreen(profile = profile, onLogout = onLogout)
+                }
+            } else {
+                when (selectedTab) {
+                    0 -> OutOfOfficeScreen(
+                        profile = profile,
+                        defaultFilter = "ACTIVE_PENDING",
+                        onNavigateToCreate = onNavigateToCreateOutOfOffice,
+                        onNavigateToDetails = onNavigateToDetails,
+                        onNavigateToReportBack = onNavigateToReportBack,
+                        onNavigateToViewReport = onNavigateToViewReport
+                    )
+                    1 -> ProfileScreen(profile = profile, onLogout = onLogout)
+                }
             }
         }
     }

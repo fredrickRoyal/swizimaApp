@@ -12,6 +12,7 @@ import {
   EngagementType,
   LookupItem,
   ManagementActionItem,
+  MobileAppRelease,
   NotificationChannelConfig,
   NotificationSupervisor,
   Organisation,
@@ -39,50 +40,6 @@ import {
   extractApiErrorMessage,
 } from './stafftrack-api.service';
 import { ConfirmService } from './confirm.service';
-
-const DEFAULT_SEED_ORGANISATION: Organisation = {
-  id: 'ORG-OPM-001',
-  code: 'OPM',
-  name: 'Office of the Prime Minister (OPM)',
-  organisationType: 'Government Ministry / Agency',
-  contactPerson: 'Kasoma Fredrick',
-  email: 'kfredrick35@gmail.com',
-  phone: '+256 700 408 387',
-  city: 'Kampala',
-  country: 'Uganda',
-  address: 'Plot 9-11 Apollo Kaggwa Road, Kampala',
-  status: 'ACTIVE',
-  createdAt: new Date().toISOString().slice(0, 10),
-};
-
-const DEFAULT_SEED_USER: SystemUserAccount = {
-  id: 'USR-FREDRICK-001',
-  fullName: 'Kasoma Fredrick',
-  username: 'kfredrick35@gmail.com',
-  email: 'kfredrick35@gmail.com',
-  phone: '+256 700 408 387',
-  designation: 'Principal Officer',
-  department: 'Department of Refugees',
-  dutyStation: 'DOR-Kampala',
-  role: 'SUPER_ADMIN',
-  preferredOtpChannel: 'EMAIL',
-  status: 'ACTIVE',
-  createdAt: new Date().toISOString().slice(0, 10),
-};
-
-const DEFAULT_SEED_CLIENT_USER: ClientUserLink = {
-  id: 'CU-OPM-FREDRICK-001',
-  systemUserId: DEFAULT_SEED_USER.id,
-  userPhoneNumber: '+256 700 408 387',
-  userEmail: 'kfredrick35@gmail.com',
-  accountCategory: 'SUPER_ADMIN',
-  clientRef: DEFAULT_SEED_ORGANISATION.id,
-  clientName: DEFAULT_SEED_ORGANISATION.name,
-  clientCode: DEFAULT_SEED_ORGANISATION.code,
-  isDefaultClient: true,
-  activationStatus: 'ACTIVE',
-  createdAt: new Date().toISOString().slice(0, 10),
-};
 
 const DEFAULT_CHANNEL_CONFIGS: NotificationChannelConfig[] = [
   {
@@ -138,18 +95,23 @@ export class StaffTrackStore {
   readonly weeklyReports = signal<WeeklyConsolidatedReport[]>([]);
   readonly staffMembers = signal<StaffMember[]>([]);
 
-  readonly organisations = signal<Organisation[]>([DEFAULT_SEED_ORGANISATION]);
+  readonly organisations = signal<Organisation[]>([]);
   readonly departmentItems = signal<LookupItem[]>([]);
   readonly designationItems = signal<LookupItem[]>([]);
   readonly dutyStationItems = signal<LookupItem[]>([]);
-  readonly userAccounts = signal<SystemUserAccount[]>([DEFAULT_SEED_USER]);
-  readonly clientUserLinks = signal<ClientUserLink[]>([DEFAULT_SEED_CLIENT_USER]);
+  readonly userAccounts = signal<SystemUserAccount[]>([]);
+  readonly clientUserLinks = signal<ClientUserLink[]>([]);
   readonly billingPlans = signal<ClientBillingPlan[]>([]);
   readonly notificationSupervisors = signal<NotificationSupervisor[]>([]);
   readonly channelConfigs = signal<NotificationChannelConfig[]>(DEFAULT_CHANNEL_CONFIGS);
+  readonly apkReleases = signal<MobileAppRelease[]>([]);
 
   readonly activeChannelCount = computed(
     () => this.channelConfigs().filter((c) => c.active).length
+  );
+
+  readonly publishedApkCount = computed(
+    () => this.apkReleases().filter((r) => r.published).length
   );
 
   readonly unitHeadSupervisors = computed(() =>
@@ -257,7 +219,11 @@ export class StaffTrackStore {
     this.api.getDashboardSummary().subscribe({
       next: (summary) => {
         this.dashboardSummary.set(summary);
-        if (summary?.deployments && !this.resolveCallerOutOfOfficeScope().isStaffOfficer) {
+        if (
+          summary?.deployments &&
+          !this.resolveCallerOutOfOfficeScope().isStaffOfficer &&
+          this.outOfOfficeList().length === 0
+        ) {
           this.outOfOfficeList.set(summary.deployments.map((o) => this.mapOooDto(o)));
         }
       },
@@ -305,6 +271,97 @@ export class StaffTrackStore {
     });
 
     this.loadChannelConfigs();
+    this.loadApkReleases();
+  }
+
+  loadApkReleases(): void {
+    this.api.getAllApkReleases().subscribe({
+      next: (releases) => {
+        if (Array.isArray(releases)) {
+          this.apkReleases.set(releases);
+        }
+      },
+      error: () => {},
+    });
+  }
+
+  uploadApkRelease(
+    params: {
+      file: File;
+      appName?: string;
+      versionName: string;
+      versionCode?: number;
+      releaseNotes?: string;
+      publishImmediately?: boolean;
+      uploadedBy?: string;
+    },
+    onSuccess?: (created: MobileAppRelease) => void,
+    onError?: (message: string) => void
+  ): void {
+    this.api.uploadApkRelease(params).subscribe({
+      next: (created) => {
+        this.apkReleases.update((list) => [created, ...list]);
+        this.apiNotice.set({
+          tone: 'success',
+          text: `Uploaded APK v${created.versionName} (${created.originalFilename})${
+            created.published ? ' and published it.' : ' as Unpublished.'
+          }`,
+        });
+        onSuccess?.(created);
+      },
+      error: (err) => {
+        const msg = extractApiErrorMessage(err);
+        this.apiNotice.set({ tone: 'error', text: msg });
+        onError?.(msg);
+      },
+    });
+  }
+
+  updateApkPublishStatus(id: string, published: boolean): void {
+    this.api.updateApkPublishStatus(id, published).subscribe({
+      next: (updated) => {
+        this.apkReleases.update((list) =>
+          list.map((r) => (r.id === updated.id ? updated : r))
+        );
+        this.apiNotice.set({
+          tone: 'success',
+          text: `APK v${updated.versionName} is now ${
+            updated.published ? 'Published' : 'Unpublished'
+          }.`,
+        });
+      },
+      error: (err) => {
+        this.apiNotice.set({ tone: 'error', text: extractApiErrorMessage(err) });
+      },
+    });
+  }
+
+  deleteApkRelease(id: string): void {
+    const target = this.apkReleases().find((r) => r.id === id);
+    const label = target ? `${target.appName} v${target.versionName} (${target.originalFilename})` : id;
+    this.confirm.ask({
+      title: 'Delete APK Release',
+      message: `Are you sure you want to delete "${label}"?`,
+      confirmLabel: 'Delete APK',
+      onConfirm: () => {
+        this.api.deleteApkRelease(id).subscribe({
+          next: () => {
+            this.apkReleases.update((list) => list.filter((r) => r.id !== id));
+            this.apiNotice.set({
+              tone: 'success',
+              text: `Deleted APK release ${target ? 'v' + target.versionName : ''}.`,
+            });
+          },
+          error: (err) => {
+            if (err?.status === 404) {
+              this.apkReleases.update((list) => list.filter((r) => r.id !== id));
+              return;
+            }
+            this.apiNotice.set({ tone: 'error', text: extractApiErrorMessage(err) });
+          },
+        });
+      },
+    });
   }
 
   loadChannelConfigs(): void {
@@ -405,6 +462,7 @@ export class StaffTrackStore {
           .replace(/\s+/g, '_');
         if (
           candidate === 'SUPER_ADMIN' ||
+          candidate === 'OVERALL_HEAD' ||
           candidate === 'DEPARTMENT_HEAD' ||
           candidate === 'DESK_OFFICER' ||
           candidate === 'STAFF_OFFICER'
@@ -654,7 +712,8 @@ export class StaffTrackStore {
   // ---------- Out-of-Office Actions (API-backed) ----------
   loadOutOfOfficeById(
     id: string,
-    onLoaded?: (item: OutOfOfficeNotification) => void
+    onLoaded?: (item: OutOfOfficeNotification) => void,
+    onError?: (message: string) => void
   ): void {
     const cached = this.outOfOfficeList().find((i) => i.id === id);
     if (cached && onLoaded) {
@@ -672,7 +731,9 @@ export class StaffTrackStore {
         onLoaded?.(mapped);
       },
       error: (err) => {
-        this.apiNotice.set({ tone: 'error', text: extractApiErrorMessage(err) });
+        const msg = extractApiErrorMessage(err);
+        this.apiNotice.set({ tone: 'error', text: msg });
+        onError?.(msg);
       },
     });
   }
@@ -1430,7 +1491,9 @@ export class StaffTrackStore {
     const category: AccountCategory =
       user.role === 'SUPER_ADMIN'
         ? 'SUPER_ADMIN'
-        : user.role === 'DEPARTMENT_HEAD' || user.role === 'DESK_OFFICER'
+        : user.role === 'OVERALL_HEAD' ||
+          user.role === 'DEPARTMENT_HEAD' ||
+          user.role === 'DESK_OFFICER'
         ? 'CLIENT_ADMIN'
         : 'USER';
 

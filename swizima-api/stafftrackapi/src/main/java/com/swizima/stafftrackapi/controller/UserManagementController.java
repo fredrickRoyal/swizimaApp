@@ -309,7 +309,7 @@ public class UserManagementController {
 
         String category = switch (saved.getRole()) {
             case "SUPER_ADMIN" -> "SUPER_ADMIN";
-            case "DEPARTMENT_HEAD", "DESK_OFFICER" -> "CLIENT_ADMIN";
+            case "OVERALL_HEAD", "DEPARTMENT_HEAD", "DESK_OFFICER" -> "CLIENT_ADMIN";
             default -> "USER";
         };
 

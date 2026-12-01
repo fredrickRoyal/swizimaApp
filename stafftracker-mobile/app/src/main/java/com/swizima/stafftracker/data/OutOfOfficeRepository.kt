@@ -16,10 +16,10 @@ object OutOfOfficeRepository {
 
     suspend fun refreshFromApi(
         role: String = "STAFF_OFFICER",
-        staffMemberId: String = "9146152c-3396-4869-b978-8aa55f42999a",
-        officerName: String = "Tamale Mark",
-        callerEmail: String = "marktamale99@gmail.com",
-        callerPhone: String = "+256775289002"
+        staffMemberId: String = "",
+        officerName: String = "",
+        callerEmail: String = "",
+        callerPhone: String = ""
     ): Boolean = withContext(Dispatchers.IO) {
         val result = ApiClient.fetchOutOfOfficeNotifications(
             role = role,
@@ -57,10 +57,10 @@ object OutOfOfficeRepository {
         unitHeadName: String? = null,
         unitHeadEmail: String? = null,
         unitHeadPhone: String? = null,
-        officerName: String = "Tamale Mark",
-        officerRole: String = "Principal Officer",
-        department: String = "Department of Refugees",
-        dutyStation: String = "DOR-Kampala"
+        officerName: String = "",
+        officerRole: String = "Officer",
+        department: String = "",
+        dutyStation: String = ""
     ): Result<OutOfOfficeNotification> = withContext(Dispatchers.IO) {
         val nowStr = SimpleDateFormat("yyyy-MM-dd hh:mm a", Locale.getDefault()).format(Date())
         val refNum = "OOO-${SimpleDateFormat("yyyy", Locale.getDefault()).format(Date())}-${(1000..9999).random()}"
@@ -68,7 +68,7 @@ object OutOfOfficeRepository {
         val newRecord = OutOfOfficeNotification(
             id = "ooo_${System.currentTimeMillis()}",
             referenceNumber = refNum,
-            staffMemberId = staffMemberId ?: "9146152c-3396-4869-b978-8aa55f42999a",
+            staffMemberId = staffMemberId,
             officerName = officerName,
             officerRole = officerRole,
             department = department,
@@ -86,10 +86,10 @@ object OutOfOfficeRepository {
             actingOfficer = actingOfficer,
             contactPhone = contactPhone,
             status = OutOfOfficeStatus.PENDING_APPROVAL,
-            unitHeadSupervisorId = unitHeadSupervisorId ?: "658e7fa3-498b-4557-bae0-a5c95bf549b0",
-            unitHeadName = unitHeadName ?: "Balyeku Nelson",
-            unitHeadEmail = unitHeadEmail ?: "nbalyeku@gmail.com",
-            unitHeadPhone = unitHeadPhone ?: "+256755148844",
+            unitHeadSupervisorId = unitHeadSupervisorId,
+            unitHeadName = unitHeadName ?: "",
+            unitHeadEmail = unitHeadEmail,
+            unitHeadPhone = unitHeadPhone,
             unitHeadApprovalStatus = UnitHeadApprovalStatus.PENDING_UNIT_HEAD,
             unitHeadComment = null,
             reportBack = null,

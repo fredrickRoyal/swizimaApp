@@ -24,6 +24,12 @@ public interface SupervisorNotificationService {
     void notifyOverallHeadsAfterUnitHeadAcceptance(OutOfOfficeNotification notification);
 
     /**
+     * Notify the staff officer who submitted/created the Out-of-Office Notification (Email + WhatsApp)
+     * when their Unit Head accepts or rejects the notification.
+     */
+    void notifyOfficerOfUnitHeadDecision(OutOfOfficeNotification notification);
+
+    /**
      * Notify both the selected Unit Head and all active Overall Heads (Email + WhatsApp)
      * when the officer returns and submits their Report Back.
      */

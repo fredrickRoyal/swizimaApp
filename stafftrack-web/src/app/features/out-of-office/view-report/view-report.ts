@@ -10,7 +10,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   ENGAGEMENT_TYPE_LABELS,
   OOO_STATUS_LABELS,
@@ -305,12 +305,14 @@ interface BarcodeBar {
     }
   `,
   template: `
-    <div class="page">
-      <div class="report-toolbar no-print">
+    <div class="page" style="padding: clamp(1rem, 3vw, 2rem)">
+      <div class="report-toolbar no-print" style="max-width: 1020px; margin-inline: auto; width: 100%">
         <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap">
-          <button type="button" class="btn btn-sm" (click)="goBack()">
-            <span>← Back</span>
-          </button>
+          @if (isAuthenticated()) {
+            <button type="button" class="btn btn-sm" (click)="goBack()">
+              <span>← Back</span>
+            </button>
+          }
         </div>
 
         <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap">
@@ -769,12 +771,21 @@ interface BarcodeBar {
             </span>
           </footer>
         </article>
-      } @else {
-        <section class="card" style="padding: 2.5rem; text-align: center">
-          <p style="color: var(--text-muted); margin-bottom: 1rem">
-            Out-of-Office Notification not found.
+      } @else if (reportLoading()) {
+        <section class="card" style="padding: 2.5rem; text-align: center; max-width: 640px; margin-inline: auto; width: 100%">
+          <progress aria-label="Loading Out-of-Office Notification" style="width: 100%; max-width: 320px; margin-bottom: 0.85rem"></progress>
+          <p style="color: var(--text-muted)">
+            Loading Official Out-of-Office Notification…
           </p>
-          <a routerLink="/out-of-office" class="btn btn-primary">Return to Out-of-Office</a>
+        </section>
+      } @else {
+        <section class="card" style="padding: 2.5rem; text-align: center; max-width: 640px; margin-inline: auto; width: 100%">
+          <p style="color: var(--text-muted); margin-bottom: 1rem">
+            {{ reportError() || 'Out-of-Office Notification not found.' }}
+          </p>
+          @if (isAuthenticated()) {
+            <a routerLink="/out-of-office" class="btn btn-primary">Return to Out-of-Office</a>
+          }
         </section>
       }
     </div>
@@ -785,29 +796,42 @@ export class ViewReport implements OnInit {
   private readonly auth = inject(AuthService);
   private readonly api = inject(StaffTrackApiService);
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   private readonly location = inject(Location);
 
   protected readonly engagementLabels = ENGAGEMENT_TYPE_LABELS;
   protected readonly statusLabels = OOO_STATUS_LABELS;
   protected readonly noticeId = signal('');
+  protected readonly loadedNotice = signal<OutOfOfficeNotification | undefined>(undefined);
+  protected readonly reportLoading = signal(true);
+  protected readonly reportError = signal('');
   protected readonly filesApiAttachments = signal<ReportBackAttachment[]>([]);
   protected readonly decisionSubmitting = signal(false);
   protected reviewComment = '';
   protected readonly todayDate = new Date().toISOString().slice(0, 10);
   private readonly reportSheetRef = viewChild<ElementRef<HTMLElement>>('reportSheetEl');
 
-  protected readonly notice = computed<OutOfOfficeNotification | undefined>(() =>
-    this.store.outOfOfficeList().find((i) => i.id === this.noticeId())
+  protected readonly isAuthenticated = computed(() => this.auth.isAuthenticated());
+
+  protected readonly notice = computed<OutOfOfficeNotification | undefined>(
+    () =>
+      this.loadedNotice() ??
+      this.store.outOfOfficeList().find((i) => i.id === this.noticeId())
   );
 
   protected isPendingUnitHead(item: OutOfOfficeNotification): boolean {
     return (
       item.unitHeadApprovalStatus === 'PENDING_UNIT_HEAD' ||
-      (item.status === 'PENDING_APPROVAL' && item.unitHeadApprovalStatus !== 'ACCEPTED')
+      (item.status === 'PENDING_APPROVAL' &&
+        item.unitHeadApprovalStatus !== 'ACCEPTED' &&
+        item.unitHeadApprovalStatus !== 'REJECTED')
     );
   }
 
   protected canReviewUnitHead(item: OutOfOfficeNotification): boolean {
+    if (!this.auth.isAuthenticated()) {
+      return this.isPendingUnitHead(item);
+    }
     return this.auth.canReviewAsUnitHead(item);
   }
 
@@ -840,33 +864,59 @@ export class ViewReport implements OnInit {
   ): void {
     const reviewer = this.auth.session()?.fullName || item.unitHeadName || 'Unit Head';
     this.decisionSubmitting.set(true);
-    this.store.reviewOutOfOfficeByUnitHead(
-      item.id,
-      decision,
-      reviewer,
-      this.reviewComment,
-      () => {
-        this.decisionSubmitting.set(false);
+    const payload = {
+      reviewedBy: reviewer,
+      comment: this.reviewComment.trim() || undefined,
+    };
+    const req$ =
+      decision === 'ACCEPTED'
+        ? this.api.acceptOutOfOfficeOpen(item.id, payload)
+        : this.api.rejectOutOfOfficeOpen(item.id, payload);
+
+    req$.subscribe({
+      next: () => {
         this.reviewComment = '';
+        this.store.loadOutOfOfficeById(
+          item.id,
+          (reloaded) => {
+            this.loadedNotice.set(reloaded);
+            this.decisionSubmitting.set(false);
+          },
+          () => this.decisionSubmitting.set(false)
+        );
       },
-      () => {
+      error: () => {
         this.decisionSubmitting.set(false);
-      }
-    );
+      },
+    });
   }
 
   ngOnInit(): void {
     const id = this.route.snapshot.paramMap.get('id') || '';
     this.noticeId.set(id);
-    if (id) {
-      const confirmedBy = this.auth.session()?.fullName || 'Supervisor';
-      this.store.loadOutOfOfficeById(id, (loaded) => {
+    if (!id) {
+      this.reportLoading.set(false);
+      this.reportError.set('Missing Out-of-Office Notification ID.');
+      return;
+    }
+    const confirmedBy = this.auth.session()?.fullName || 'Supervisor';
+    this.reportLoading.set(true);
+    this.reportError.set('');
+    this.store.loadOutOfOfficeById(
+      id,
+      (loaded) => {
+        this.loadedNotice.set(loaded);
+        this.reportLoading.set(false);
         if ((loaded.supervisorConfirmationStatus || 'NEW') === 'NEW') {
           this.store.markNotificationAsRead(loaded.id, confirmedBy, true);
         }
-      });
-      this.loadFilesFromFilesApi(id);
-    }
+      },
+      (errMsg) => {
+        this.reportLoading.set(false);
+        this.reportError.set(errMsg);
+      }
+    );
+    this.loadFilesFromFilesApi(id);
   }
 
   private loadFilesFromFilesApi(entityRefId: string): void {
@@ -911,7 +961,11 @@ export class ViewReport implements OnInit {
   }
 
   protected goBack(): void {
-    this.location.back();
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      this.location.back();
+    } else {
+      void this.router.navigateByUrl(this.auth.isAuthenticated() ? '/out-of-office' : '/login');
+    }
   }
 
   /** Generates a 21x21 QR Code matrix with finder squares, timing lines, and payload-seeded data cells */

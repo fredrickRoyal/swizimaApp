@@ -1,0 +1,8 @@
+com.swizima.stafftracker.app-pngs-0 /home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/build/generated/res/pngs/debug
+com.swizima.stafftracker.app-updated_navigation_xml-1 /home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/build/generated/updated_navigation_xml/debug
+com.swizima.stafftracker.app-packageDebugResources-2 /home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/build/intermediates/incremental/debug/packageDebugResources/merged.dir
+com.swizima.stafftracker.app-packageDebugResources-3 /home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/build/intermediates/incremental/debug/packageDebugResources/stripped.dir
+com.swizima.stafftracker.app-debug-4 /home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/build/intermediates/merged_res/debug/mergeDebugResources
+com.swizima.stafftracker.app-debug-5 /home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/src/debug/res
+com.swizima.stafftracker.app-main-6 /home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/src/main/res
+gradleHome-0 /home/kasoma/.gradle

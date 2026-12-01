@@ -18,6 +18,8 @@ import {
   OtpChannel,
 } from '../../core/services/auth.service';
 import { StaffTrackStore } from '../../core/services/stafftrack.store';
+import { StaffTrackApiService } from '../../core/services/stafftrack-api.service';
+import { MobileAppRelease } from '../../core/models/stafftrack.models';
 import { ThemeService } from '../../core/services/theme.service';
 import { Icon } from '../../shared/icon/icon';
 
@@ -389,6 +391,35 @@ import { Icon } from '../../shared/icon/icon';
       flex-wrap: wrap;
       gap: 0.45rem;
     }
+    .app-download {
+      width: 100%;
+      max-width: 440px;
+      margin-inline: auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.85rem 1rem;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--bg-elevated);
+    }
+    .app-download-text {
+      display: grid;
+      gap: 0.1rem;
+    }
+    .app-download-text strong {
+      font-size: 0.88rem;
+    }
+    .app-download-text span {
+      font-size: 0.76rem;
+      color: var(--text-muted);
+    }
+    .app-download-btn {
+      min-height: 44px;
+      text-decoration: none;
+    }
     .pane-foot {
       text-align: center;
       font-size: 0.78rem;
@@ -417,14 +448,8 @@ import { Icon } from '../../shared/icon/icon';
           </span>
           <h1>Staff Out-of-Office Tracker</h1>
           <p>
-            A simple platform for tracking staff movements, official duties, activity reports and
-            management actions.
+            A simple platform for notifying out of office engagements and feedback
           </p>
-          <ul class="hero-points">
-            <li><app-icon name="plane" /> Out-of-Office travel, meetings, workshops &amp; field trips</li>
-            <li><app-icon name="clipboard" /> Official duties, progress &amp; follow-up tracking</li>
-            <li><app-icon name="dashboard" /> Live management notification dashboard &amp; support</li>
-          </ul>
         </div>
 
         <div class="hero-copy">© 2026 Staff Out-of-Office Tracker.</div>
@@ -712,6 +737,19 @@ import { Icon } from '../../shared/icon/icon';
           }
         </div>
 
+        @if (latestApk(); as apk) {
+          <div class="app-download">
+            <div class="app-download-text">
+              <strong>Get the mobile app</strong>
+              <span>Android · v{{ apk.versionName }} · {{ formatSize(apk.fileSizeBytes) }}</span>
+            </div>
+            <a class="btn btn-primary app-download-btn" [href]="apkDownloadUrl()" download>
+              <app-icon name="download" />
+              <span>Download Mobile App</span>
+            </a>
+          </div>
+        }
+
         <div class="pane-foot">
           <app-icon name="shield" />
           <span>Protected with two-step OTP verification</span>
@@ -725,6 +763,7 @@ export class Login implements OnDestroy {
   protected readonly store = inject(StaffTrackStore);
   protected readonly theme = inject(ThemeService);
   private readonly router = inject(Router);
+  private readonly api = inject(StaffTrackApiService);
 
   protected readonly countries = COUNTRY_DIAL_CODES;
   protected readonly loginMode = signal<LoginMode>('email');
@@ -736,9 +775,14 @@ export class Login implements OnDestroy {
   protected readonly otpFocused = signal(false);
   protected readonly errorMessage = signal('');
   protected readonly otpSlots = [0, 1, 2, 3, 4, 5] as const;
+  protected readonly latestApk = signal<MobileAppRelease | null>(null);
 
   constructor() {
     this.store.loadChannelConfigs();
+    this.api.getLatestPublishedApkRelease().subscribe({
+      next: (rel) => this.latestApk.set(rel?.id ? rel : null),
+      error: () => this.latestApk.set(null),
+    });
     effect(() => {
       const configs = this.store.channelConfigs();
       const current = this.channel();
@@ -763,6 +807,17 @@ export class Login implements OnDestroy {
 
   protected otpDigitAt(index: number): string {
     return this.otpCode()[index] ?? '';
+  }
+
+  protected apkDownloadUrl(): string {
+    const apk = this.latestApk();
+    return apk ? this.api.getApkDownloadUrl(apk.id) : this.api.getLatestPublishedApkDownloadUrl();
+  }
+
+  protected formatSize(bytes: number | undefined): string {
+    if (!bytes || bytes <= 0) return '';
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    return `${Math.round(bytes / 1024)} KB`;
   }
 
   protected readonly fullIdentifier = computed(() => {

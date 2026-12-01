@@ -3,10 +3,14 @@ package com.swizima.stafftrackapi.service.impl;
 import com.swizima.stafftrackapi.entity.OutOfOfficeNotification;
 import com.swizima.stafftrackapi.entity.OutOfOfficeReportBack;
 import com.swizima.stafftrackapi.entity.ReportBackManagementAction;
+import com.swizima.stafftrackapi.entity.StaffMember;
 import com.swizima.stafftrackapi.entity.Supervisor;
+import com.swizima.stafftrackapi.entity.UserAccount;
 import com.swizima.stafftrackapi.entity.enums.RecordStatus;
 import com.swizima.stafftrackapi.entity.enums.UnitHeadApprovalStatus;
+import com.swizima.stafftrackapi.repository.StaffMemberRepository;
 import com.swizima.stafftrackapi.repository.SupervisorRepository;
+import com.swizima.stafftrackapi.repository.UserAccountRepository;
 import com.swizima.stafftrackapi.service.NotificationChannelConfigService;
 import com.swizima.stafftrackapi.service.SupervisorNotificationService;
 import jakarta.mail.internet.MimeMessage;
@@ -45,6 +49,8 @@ import java.util.stream.Collectors;
 public class SupervisorNotificationServiceImpl implements SupervisorNotificationService {
 
     private final SupervisorRepository supervisorRepository;
+    private final UserAccountRepository userAccountRepository;
+    private final StaffMemberRepository staffMemberRepository;
     private final NotificationChannelConfigService channelConfigService;
     private final ObjectProvider<JavaMailSender> mailSenderProvider;
     private final OutOfOfficePdfGenerator pdfGenerator;
@@ -143,9 +149,7 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
         String subject = isUnitHeadStage
                 ? String.format("Action Required: Staff Out-of-Office Notification - %s",
                 notification.getOfficerName())
-                : String.format("Staff Out-of-Office Notification: %s (%s)",
-                notification.getOfficerName(),
-                notification.getDestination());
+                : "Staff Out-of-Office Notification";
 
         String plainAndWhatsAppText = isUnitHeadStage
                 ? buildUnitHeadReviewWhatsAppText(notification)
@@ -181,9 +185,7 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
             return;
         }
 
-        String subject = String.format("Staff Out-of-Office Notification (Accepted by Unit Head): %s (%s)",
-                notification.getOfficerName(),
-                notification.getDestination());
+        String subject = "Staff Out-of-Office Notification";
 
         String plainAndWhatsAppText = buildOverallHeadFyiWhatsAppText(notification);
         String htmlBody = buildOverallHeadFyiEmailHtml(notification);
@@ -198,6 +200,48 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 pdfBytes,
                 pdfFilename,
                 "OUT_OF_OFFICE_ACCEPTED_BY_UNIT_HEAD",
+                notification.getReferenceNumber()
+        ));
+    }
+
+    @Override
+    public void notifyOfficerOfUnitHeadDecision(OutOfOfficeNotification notification) {
+        if (!notificationsEnabled || notification == null) {
+            return;
+        }
+        UnitHeadApprovalStatus decision = notification.getUnitHeadApprovalStatus();
+        if (decision != UnitHeadApprovalStatus.ACCEPTED && decision != UnitHeadApprovalStatus.REJECTED) {
+            return;
+        }
+
+        Supervisor creatorRecipient = resolveCreatorRecipient(notification);
+        if (creatorRecipient == null) {
+            log.info("Could not resolve email or phone for Out-of-Office creator '{}' ({})",
+                    notification.getOfficerName(), notification.getReferenceNumber());
+            return;
+        }
+
+        boolean accepted = decision == UnitHeadApprovalStatus.ACCEPTED;
+        String subject = String.format("Out-of-Office Notification %s - %s",
+                accepted ? "Accepted" : "Rejected",
+                safe(notification.getReferenceNumber()));
+
+        String plainAndWhatsAppText = buildOfficerDecisionWhatsAppText(notification, accepted);
+        String htmlBody = buildOfficerDecisionEmailHtml(notification, accepted);
+        byte[] pdfBytes = pdfGenerator.generateReportPdf(notification);
+        String pdfFilename = buildPdfFilename(notification);
+        String eventType = accepted
+                ? "OUT_OF_OFFICE_CREATOR_NOTIFIED_ACCEPTED"
+                : "OUT_OF_OFFICE_CREATOR_NOTIFIED_REJECTED";
+
+        CompletableFuture.runAsync(() -> dispatchToAllSupervisors(
+                List.of(creatorRecipient),
+                subject,
+                plainAndWhatsAppText,
+                htmlBody,
+                pdfBytes,
+                pdfFilename,
+                eventType,
                 notification.getReferenceNumber()
         ));
     }
@@ -223,9 +267,7 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
             return;
         }
 
-        String subject = String.format("Report Back Submitted: %s (%s)",
-                notification.getOfficerName(),
-                notification.getDestination());
+        String subject = "Back to Office Report";
 
         String plainAndWhatsAppText = buildReportBackWhatsAppText(notification, reportBack);
         String htmlBody = buildReportBackEmailHtml(notification, reportBack);
@@ -269,6 +311,94 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 .build();
     }
 
+    private Supervisor resolveCreatorRecipient(OutOfOfficeNotification n) {
+        String email = null;
+        String phone = null;
+        String officerName = n.getOfficerName() != null ? n.getOfficerName().trim() : "";
+        String normContactPhone = digitsOnly(n.getContactPhone());
+
+        // 1. Direct lookup by staffMemberId on StaffMember and UserAccount
+        if (n.getStaffMemberId() != null) {
+            StaffMember staff = staffMemberRepository
+                    .findByIdAndRecordStatusNot(n.getStaffMemberId(), RecordStatus.DELETED)
+                    .orElse(null);
+            if (staff != null) {
+                email = firstNonBlank(email, firstNonBlank(staff.getEmail(), staff.getAlternativeEmail()));
+                phone = firstNonBlank(phone, firstNonBlank(staff.getPhone(), staff.getAlternativePhone()));
+            }
+            UserAccount directUser = userAccountRepository
+                    .findByIdAndRecordStatusNot(n.getStaffMemberId(), RecordStatus.DELETED)
+                    .orElse(null);
+            if (directUser != null) {
+                email = firstNonBlank(email, directUser.getEmail());
+                phone = firstNonBlank(phone, directUser.getPhone());
+            }
+        }
+
+        // 2. Fallback match in system_user_accounts by staffId, fullName, or phone
+        if (email == null || phone == null) {
+            List<UserAccount> users = userAccountRepository
+                    .findAllByRecordStatusNotOrderByCreatedAtDesc(RecordStatus.DELETED);
+            for (UserAccount u : users) {
+                boolean idMatch = n.getStaffMemberId() != null && n.getStaffMemberId().equals(u.getStaffId());
+                boolean nameMatch = !officerName.isEmpty()
+                        && u.getFullName() != null
+                        && officerName.equalsIgnoreCase(u.getFullName().trim());
+                String uPhone = digitsOnly(u.getPhone());
+                boolean phoneMatch = normContactPhone.length() >= 7 && normContactPhone.equals(uPhone);
+                if (idMatch || nameMatch || phoneMatch) {
+                    email = firstNonBlank(email, u.getEmail());
+                    phone = firstNonBlank(phone, u.getPhone());
+                    if (email != null && phone != null) break;
+                }
+            }
+        }
+
+        // 3. Fallback match in staff_members by full name or phone
+        if (email == null || phone == null) {
+            List<StaffMember> staffList = staffMemberRepository
+                    .findAllByRecordStatusNotOrderBySurnameAscLastNameAsc(RecordStatus.DELETED);
+            for (StaffMember s : staffList) {
+                String full1 = ((s.getSurname() != null ? s.getSurname() : "") + " "
+                        + (s.getLastName() != null ? s.getLastName() : "")).trim();
+                String full2 = ((s.getLastName() != null ? s.getLastName() : "") + " "
+                        + (s.getSurname() != null ? s.getSurname() : "")).trim();
+                boolean nameMatch = !officerName.isEmpty()
+                        && (officerName.equalsIgnoreCase(full1) || officerName.equalsIgnoreCase(full2));
+                String sPhone = digitsOnly(s.getPhone());
+                boolean phoneMatch = normContactPhone.length() >= 7 && normContactPhone.equals(sPhone);
+                if (nameMatch || phoneMatch) {
+                    email = firstNonBlank(email, firstNonBlank(s.getEmail(), s.getAlternativeEmail()));
+                    phone = firstNonBlank(phone, firstNonBlank(s.getPhone(), s.getAlternativePhone()));
+                    if (email != null && phone != null) break;
+                }
+            }
+        }
+
+        phone = firstNonBlank(phone, n.getContactPhone());
+
+        if ((email == null || email.isBlank()) && (phone == null || phone.isBlank())) {
+            return null;
+        }
+
+        return Supervisor.builder()
+                .id(n.getStaffMemberId())
+                .name(!officerName.isEmpty() ? officerName : "Staff Officer")
+                .email(email)
+                .phone(phone)
+                .status("ACTIVE")
+                .build();
+    }
+
+    private static String digitsOnly(String raw) {
+        if (raw == null || raw.isBlank()) return "";
+        String d = raw.replaceAll("\\D+", "");
+        if (d.startsWith("0") && d.length() == 10) {
+            return "256" + d.substring(1);
+        }
+        return d;
+    }
+
     private static String firstNonBlank(String a, String b) {
         if (a != null && !a.isBlank()) return a.trim();
         if (b != null && !b.isBlank()) return b.trim();
@@ -276,16 +406,43 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
     }
 
     private List<Supervisor> getActiveSupervisorsByCategory(String targetCategory) {
-        return getActiveSupervisors().stream()
-                .filter(s -> {
-                    String cat = s.getCategory();
-                    boolean isUnitHead = cat != null && ("UNIT_HEAD".equalsIgnoreCase(cat.trim())
-                            || "SUPERVISOR".equalsIgnoreCase(cat.trim())
-                            || "UNIT_SUPERVISOR".equalsIgnoreCase(cat.trim()));
-                    String normalized = isUnitHead ? "UNIT_HEAD" : "OVERALL_HEAD";
-                    return normalized.equalsIgnoreCase(targetCategory);
-                })
+        List<Supervisor> combined = new ArrayList<>(
+                getActiveSupervisors().stream()
+                        .filter(s -> {
+                            String cat = s.getCategory();
+                            boolean isUnitHead = cat != null && ("UNIT_HEAD".equalsIgnoreCase(cat.trim())
+                                    || "SUPERVISOR".equalsIgnoreCase(cat.trim())
+                                    || "UNIT_SUPERVISOR".equalsIgnoreCase(cat.trim()));
+                            String normalized = isUnitHead ? "UNIT_HEAD" : "OVERALL_HEAD";
+                            return normalized.equalsIgnoreCase(targetCategory);
+                        })
+                        .toList()
+        );
+
+        List<UserAccount> activeUsers = userAccountRepository
+                .findAllByRecordStatusNotOrderByCreatedAtDesc(RecordStatus.DELETED)
+                .stream()
+                .filter(u -> !"SUSPENDED".equalsIgnoreCase(u.getStatus()))
                 .toList();
+
+        for (UserAccount u : activeUsers) {
+            String role = u.getRole() != null ? u.getRole().trim() : "";
+            boolean matches = ("OVERALL_HEAD".equalsIgnoreCase(targetCategory) && "OVERALL_HEAD".equalsIgnoreCase(role))
+                    || ("UNIT_HEAD".equalsIgnoreCase(targetCategory)
+                    && ("DEPARTMENT_HEAD".equalsIgnoreCase(role) || "UNIT_HEAD".equalsIgnoreCase(role)));
+            if (matches) {
+                combined.add(Supervisor.builder()
+                        .id(u.getId())
+                        .name(u.getFullName())
+                        .email(u.getEmail())
+                        .phone(u.getPhone())
+                        .department(u.getDepartment())
+                        .category(targetCategory.toUpperCase(Locale.ROOT))
+                        .status("ACTIVE")
+                        .build());
+            }
+        }
+        return combined;
     }
 
     private String buildPdfFilename(OutOfOfficeNotification n) {
@@ -724,7 +881,7 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
         String otherStaff = formatOtherAttendingStaffNames(n);
         String otherStaffLine = !otherStaff.isEmpty() ? "\nOther Staff Attending: " + otherStaff : "";
         return """
-                *Unit Head Review Required · Staff Out-of-Office Notification (%s)*
+                *Staff Out-of-Office Notification (%s)*
                 Unit Head: *%s*
                 Staff name: *%s* (%s)%s
                 Department / Station: %s · %s
@@ -734,8 +891,10 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 Dates: %s to %s
                 Purpose: %s
                 Field Phone: %s
-                Action Required: Please view and Accept (or Reject) this notification so it can be forwarded to the Overall Head.
-                Review & Accept: %s
+                Out-of-Office Notification has been submitted for your review.
+                Accept: %s
+                Reject: %s
+                View Notification: %s
                 """.formatted(
                 safe(n.getReferenceNumber()),
                 safe(n.getUnitHeadName()),
@@ -751,13 +910,17 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 n.getEndDate(),
                 safe(n.getPurpose()),
                 safe(n.getContactPhone()),
+                String.format("%s/out-of-office/%s/email-action?decision=accept", trimSlash(portalBaseUrl), n.getId()),
+                String.format("%s/out-of-office/%s/email-action?decision=reject", trimSlash(portalBaseUrl), n.getId()),
                 viewUrl
         ).trim();
     }
 
     private String buildUnitHeadReviewEmailHtml(OutOfOfficeNotification n) {
-        String viewUrl = String.format("%s/out-of-office/%s/view-report",
-                trimSlash(portalBaseUrl), n.getId());
+        String base = trimSlash(portalBaseUrl);
+        String acceptUrl = String.format("%s/out-of-office/%s/email-action?decision=accept", base, n.getId());
+        String rejectUrl = String.format("%s/out-of-office/%s/email-action?decision=reject", base, n.getId());
+        String viewUrl = String.format("%s/out-of-office/%s/view-report", base, n.getId());
         String otherStaffRow = buildOtherAttendingStaffHtmlRow(n);
         return """
                 <!DOCTYPE html>
@@ -770,7 +933,7 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                         <tr>
                           <td style="background:#005eb8;color:#ffffff;padding:18px 24px;">
                             <div style="font-size:12px;font-weight:bold;text-transform:uppercase;letter-spacing:1px;opacity:0.9;">
-                              Department of Refugees · Unit Head Review Required
+                              Department of Refugees
                             </div>
                             <div style="font-size:18px;font-weight:bold;margin-top:4px;">
                               Staff Out-of-Office Notification (%s)
@@ -780,7 +943,7 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                         <tr>
                           <td style="padding:24px;">
                             <p style="margin:0 0 12px;font-size:14px;color:#334155;">
-                              Dear <strong>%s</strong>, an Out-of-Office Notification has been submitted for your review as <strong>Unit Head</strong>.
+                              Dear <strong>%s</strong>, Out-of-Office Notification has been submitted for your review.
                             </p>
                             <table width="100%%" cellpadding="8" cellspacing="0" style="border-collapse:collapse;font-size:13px;">
                               <tr>
@@ -813,8 +976,14 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                               </tr>
                             </table>
                             <div style="margin-top:20px;">
-                              <a href="%s" style="display:inline-block;background:#005eb8;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-size:13px;font-weight:bold;">
-                                View &amp; Accept / Reject Notification
+                              <a href="%s" style="display:inline-block;background:#15803d;color:#ffffff;text-decoration:none;padding:10px 22px;border-radius:6px;font-size:13px;font-weight:bold;margin-right:10px;margin-bottom:8px;">
+                                &#10003; Accept
+                              </a>
+                              <a href="%s" style="display:inline-block;background:#dc2626;color:#ffffff;text-decoration:none;padding:10px 22px;border-radius:6px;font-size:13px;font-weight:bold;margin-right:10px;margin-bottom:8px;">
+                                &#10005; Reject
+                              </a>
+                              <a href="%s" style="display:inline-block;background:#f1f5f9;color:#0f172a;border:1px solid #cbd5e1;text-decoration:none;padding:9px 16px;border-radius:6px;font-size:13px;font-weight:bold;margin-bottom:8px;">
+                                View Notification
                               </a>
                             </div>
                           </td>
@@ -839,6 +1008,8 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 esc(String.valueOf(n.getEndDate())),
                 esc(n.getPurpose()),
                 esc(n.getContactPhone()),
+                esc(acceptUrl),
+                esc(rejectUrl),
                 esc(viewUrl)
         );
     }
@@ -853,7 +1024,7 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 ? "\nUnit Head Note: " + n.getUnitHeadComment().trim()
                 : "";
         return """
-                *Staff Out-of-Office Notification (%s) · Accepted by Unit Head*
+                *Staff Out-of-Office Notification (%s)*
                 Staff name: *%s* (%s)%s
                 Department / Station: %s · %s
                 Engagement: %s
@@ -863,8 +1034,8 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 Purpose: %s
                 Field Phone: %s
                 Accepted by Unit Head: *%s*%s
-                _For Overall Head information only — no accept or reject action required._
-                View Report: %s
+                This Staff Out-of-Office Notification for your information.
+                View Notification: %s
                 """.formatted(
                 safe(n.getReferenceNumber()),
                 safe(n.getOfficerName()),
@@ -914,7 +1085,7 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                         <tr>
                           <td style="padding:24px;">
                             <p style="margin:0 0 14px;font-size:14px;color:#334155;">
-                              This Staff Out-of-Office Notification
+                              This Staff Out-of-Office Notification for your information.
                             </p>
                             <table width="100%%" cellpadding="8" cellspacing="0" style="border-collapse:collapse;font-size:13px;">
                               <tr>
@@ -948,7 +1119,7 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                             </table>
                             <div style="margin-top:20px;">
                               <a href="%s" style="display:inline-block;background:#005eb8;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-size:13px;font-weight:bold;">
-                                View Official Report
+                                View Notification
                               </a>
                             </div>
                           </td>
@@ -992,8 +1163,8 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 Dates: %s to %s
                 Purpose: %s
                 Field Phone: %s
-                _For Overall Head information only — no accept or reject action required._
-                View Report: %s
+                This Staff Out-of-Office Notification for your information.
+                View Notification: %s
                 """.formatted(
                 safe(n.getReferenceNumber()),
                 safe(n.getOfficerName()),
@@ -1037,7 +1208,7 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                         <tr>
                           <td style="padding:24px;">
                             <p style="margin:0 0 16px;font-size:14px;color:#334155;">
-                              This Staff Out-of-Office Notification
+                              This Staff Out-of-Office Notification for your information.
                             </p>
                             <table width="100%%" cellpadding="8" cellspacing="0" style="border-collapse:collapse;font-size:13px;">
                               <tr>
@@ -1071,7 +1242,7 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                             </table>
                             <div style="margin-top:20px;">
                               <a href="%s" style="display:inline-block;background:#005eb8;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-size:13px;font-weight:bold;">
-                                View Official Report
+                                View Notification
                               </a>
                             </div>
                           </td>
@@ -1111,7 +1282,7 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
         String otherStaffLine = !otherStaff.isEmpty() ? "\nOther Staff Attending: " + otherStaff : "";
 
         return """
-                *Staff Out-of-Office Tracker · Report Back Submitted (%s)*
+                *Staff Out-of-Office Tracker · Back to Office Report (%s)*
                 Staff name: *%s* (%s · %s)%s
                 Destination: *%s* (%s)
                 Actual Return Date: %s
@@ -1120,7 +1291,7 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 Achievements / Outcomes: %s
                 Management Actions: %s
                 Attachments: %d file(s)
-                View Full Report: %s
+                View Notification: %s
                 """.formatted(
                 safe(n.getReferenceNumber()),
                 safe(n.getOfficerName()),
@@ -1172,14 +1343,14 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                               Department of Refugees
                             </div>
                             <div style="font-size:18px;font-weight:bold;margin-top:4px;">
-                              Post-Engagement Report Back Submitted (%s)
+                              Back to office report
                             </div>
                           </td>
                         </tr>
                         <tr>
                           <td style="padding:24px;">
                             <p style="margin:0 0 16px;font-size:14px;color:#334155;">
-                              <strong>%s</strong> has submitted their Post-Engagement Report Back &amp; Management Actions:
+                              <strong>%s</strong> has submitted their Back to office report:
                             </p>
                             <table width="100%%" cellpadding="8" cellspacing="0" style="border-collapse:collapse;font-size:13px;">
                               <tr>
@@ -1221,7 +1392,7 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                             </table>
                             <div style="margin-top:20px;">
                               <a href="%s" style="display:inline-block;background:#0f766e;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-size:13px;font-weight:bold;">
-                                View Section A &amp; B Report
+                                View Notification
                               </a>
                             </div>
                           </td>
@@ -1232,7 +1403,6 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 </body>
                 </html>
                 """.formatted(
-                esc(n.getReferenceNumber()),
                 esc(n.getOfficerName()),
                 esc(n.getReferenceNumber()),
                 esc(n.getOfficerName()),
@@ -1251,6 +1421,135 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
         );
     }
 
+    private String buildOfficerDecisionWhatsAppText(OutOfOfficeNotification n, boolean accepted) {
+        String viewUrl = String.format("%s/out-of-office/%s/view-report",
+                trimSlash(portalBaseUrl), n.getId());
+        String reviewer = firstNonBlank(n.getUnitHeadReviewedBy(), firstNonBlank(n.getUnitHeadName(), "Unit Head"));
+        String decisionLabel = accepted ? "ACCEPTED" : "REJECTED";
+        String commentLine = n.getUnitHeadComment() != null && !n.getUnitHeadComment().isBlank()
+                ? "\nSupervisor Comment: " + n.getUnitHeadComment().trim()
+                : "";
+
+        return """
+                *Out-of-Office Notification %s (%s)*
+                Dear *%s*, your Out-of-Office Notification has been *%s* by *%s*.%s
+                Destination: *%s* (%s)
+                Scheduled Dates: %s to %s
+                Purpose: %s
+                View Notification: %s
+                """.formatted(
+                decisionLabel,
+                safe(n.getReferenceNumber()),
+                safe(n.getOfficerName()),
+                accepted ? "accepted" : "rejected",
+                safe(reviewer),
+                commentLine,
+                safe(n.getDestination()),
+                safe(n.getHostOrganization()),
+                n.getStartDate(),
+                n.getEndDate(),
+                safe(n.getPurpose()),
+                viewUrl
+        ).trim();
+    }
+
+    private String buildOfficerDecisionEmailHtml(OutOfOfficeNotification n, boolean accepted) {
+        String viewUrl = String.format("%s/out-of-office/%s/view-report",
+                trimSlash(portalBaseUrl), n.getId());
+        String reviewer = firstNonBlank(n.getUnitHeadReviewedBy(), firstNonBlank(n.getUnitHeadName(), "Unit Head"));
+        String bannerBg = accepted ? "#15803d" : "#dc2626";
+        String decisionTitle = accepted ? "Accepted" : "Rejected";
+        String decisionVerb = accepted ? "accepted" : "rejected";
+        String commentRow = n.getUnitHeadComment() != null && !n.getUnitHeadComment().isBlank()
+                ? """
+                              <tr>
+                                <td style="border:1px solid #e2e8f0;background:#f8fafc;font-weight:bold;">Supervisor Comment</td>
+                                <td style="border:1px solid #e2e8f0;">%s</td>
+                              </tr>
+                """.formatted(esc(n.getUnitHeadComment()))
+                : "";
+
+        return """
+                <!DOCTYPE html>
+                <html>
+                <body style="margin:0;padding:0;background:#f4f6f8;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
+                  <table width="100%%" cellpadding="0" cellspacing="0" style="padding:24px 0;">
+                    <tr><td align="center">
+                      <table width="600" cellpadding="0" cellspacing="0"
+                             style="background:#ffffff;border-radius:12px;border:1px solid #cbd5e1;overflow:hidden;">
+                        <tr>
+                          <td style="background:%s;color:#ffffff;padding:18px 24px;">
+                            <div style="font-size:12px;font-weight:bold;text-transform:uppercase;letter-spacing:1px;opacity:0.9;">
+                              Department of Refugees
+                            </div>
+                            <div style="font-size:18px;font-weight:bold;margin-top:4px;">
+                              Out-of-Office Notification %s (%s)
+                            </div>
+                          </td>
+                        </tr>
+                        <tr>
+                          <td style="padding:24px;">
+                            <p style="margin:0 0 14px;font-size:14px;color:#334155;">
+                              Dear <strong>%s</strong>, your Out-of-Office Notification has been <strong>%s</strong> by <strong>%s</strong>.
+                            </p>
+                            <table width="100%%" cellpadding="8" cellspacing="0" style="border-collapse:collapse;font-size:13px;">
+                              <tr>
+                                <td style="border:1px solid #e2e8f0;background:#f8fafc;font-weight:bold;width:34%%;">Reference No.</td>
+                                <td style="border:1px solid #e2e8f0;">%s</td>
+                              </tr>
+                              <tr>
+                                <td style="border:1px solid #e2e8f0;background:#f8fafc;font-weight:bold;">Status</td>
+                                <td style="border:1px solid #e2e8f0;"><strong>%s</strong></td>
+                              </tr>
+                              <tr>
+                                <td style="border:1px solid #e2e8f0;background:#f8fafc;font-weight:bold;">Reviewed By</td>
+                                <td style="border:1px solid #e2e8f0;">%s</td>
+                              </tr>
+                              %s<tr>
+                                <td style="border:1px solid #e2e8f0;background:#f8fafc;font-weight:bold;">Destination &amp; Host</td>
+                                <td style="border:1px solid #e2e8f0;"><strong>%s</strong> — %s</td>
+                              </tr>
+                              <tr>
+                                <td style="border:1px solid #e2e8f0;background:#f8fafc;font-weight:bold;">Scheduled Dates</td>
+                                <td style="border:1px solid #e2e8f0;">%s → %s</td>
+                              </tr>
+                              <tr>
+                                <td style="border:1px solid #e2e8f0;background:#f8fafc;font-weight:bold;">Purpose</td>
+                                <td style="border:1px solid #e2e8f0;">%s</td>
+                              </tr>
+                            </table>
+                            <div style="margin-top:20px;">
+                              <a href="%s" style="display:inline-block;background:#005eb8;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-size:13px;font-weight:bold;">
+                                View Notification
+                              </a>
+                            </div>
+                          </td>
+                        </tr>
+                      </table>
+                    </td></tr>
+                  </table>
+                </body>
+                </html>
+                """.formatted(
+                bannerBg,
+                esc(decisionTitle),
+                esc(n.getReferenceNumber()),
+                esc(n.getOfficerName()),
+                esc(decisionVerb),
+                esc(reviewer),
+                esc(n.getReferenceNumber()),
+                esc(decisionTitle),
+                esc(reviewer),
+                commentRow,
+                esc(n.getDestination()),
+                esc(n.getHostOrganization()),
+                esc(String.valueOf(n.getStartDate())),
+                esc(String.valueOf(n.getEndDate())),
+                esc(n.getPurpose()),
+                esc(viewUrl)
+        );
+    }
+
     private static String safe(String val) {
         return val != null && !val.isBlank() ? val.trim() : "—";
     }
@@ -1260,9 +1559,15 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
     }
 
     private static String trimSlash(String url) {
-        if (url == null) return "http://localhost:4300";
+        if (url == null || url.isBlank()) return "http://localhost:4300";
         String c = url.trim();
-        return c.endsWith("/") ? c.substring(0, c.length() - 1) : c;
+        while (c.endsWith("/")) {
+            c = c.substring(0, c.length() - 1);
+        }
+        if (c.endsWith(":500")) {
+            c = c + "0";
+        }
+        return c;
     }
 }
 

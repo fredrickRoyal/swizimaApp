@@ -89,7 +89,7 @@ import java.util.Locale
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CreateOutOfOfficeScreen(
-    profile: StaffProfile = StaffProfile("5e069671-e6e7-42a1-8557-b219f0d3af32", "Kasoma Fredrick", "kfredrick35@gmail.com", "+256700408387", "Principal Officer", "Department of Refugees", "Office of the Prime Minister"),
+    profile: StaffProfile,
     onNavigateBack: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -128,7 +128,7 @@ fun CreateOutOfOfficeScreen(
     val coAttendingDropdownStates = remember { mutableStateListOf<Boolean>() }
 
     var actingOfficer by remember { mutableStateOf("") }
-    var contactPhone by remember { mutableStateOf(profile.phone.ifBlank { "+256 700 408 387" }) }
+    var contactPhone by remember { mutableStateOf(profile.phone) }
 
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showConfirmSubmitDialog by remember { mutableStateOf(false) }
@@ -173,13 +173,7 @@ fun CreateOutOfOfficeScreen(
         val isoStartDate = normalizeToIsoDate(startDate)
         val isoEndDate = normalizeToIsoDate(endDate)
 
-        val sup = selectedSupervisor ?: SupervisorInfo(
-            id = "658e7fa3-498b-4557-bae0-a5c95bf549b0",
-            name = "Balyeku Nelson",
-            email = "nbalyeku@gmail.com",
-            phone = "+256755148844",
-            department = "M&E"
-        )
+        val sup = selectedSupervisor ?: return
 
         isSubmitting = true
         submissionErrorMessage = null
@@ -187,11 +181,11 @@ fun CreateOutOfOfficeScreen(
 
         scope.launch {
             val apiResult = OutOfOfficeRepository.addNotification(
-                staffMemberId = profile.staffId.ifBlank { "5e069671-e6e7-42a1-8557-b219f0d3af32" },
+                staffMemberId = profile.staffId,
                 engagementType = engagementType,
                 customEngagementType = if (engagementType == EngagementType.OTHER) customEngagementType else null,
                 destination = destination,
-                hostOrganization = hostOrg.ifBlank { "OPM Regional" },
+                hostOrganization = hostOrg,
                 startDate = isoStartDate,
                 endDate = isoEndDate,
                 purpose = mainPurpose,
@@ -540,11 +534,8 @@ fun CreateOutOfOfficeScreen(
                                 ) {
                                     if (supervisorsList.isEmpty()) {
                                         DropdownMenuItem(
-                                            text = { Text("Balyeku Nelson (Unit Head)") },
-                                            onClick = {
-                                                selectedSupervisor = SupervisorInfo("658e7fa3-498b-4557-bae0-a5c95bf549b0", "Balyeku Nelson", "nbalyeku@gmail.com", "+256755148844", "M&E")
-                                                expandedSupervisorDropdown = false
-                                            }
+                                            text = { Text("No supervisors available") },
+                                            onClick = { expandedSupervisorDropdown = false }
                                         )
                                     } else {
                                         supervisorsList.forEach { sup ->
@@ -781,12 +772,7 @@ fun CreateOutOfOfficeScreen(
                                         }
                                     }
 
-                                    val defaultSampleStaff = listOf(
-                                        StaffMemberInfo("st_1", "Balyeku", "Nelson", "Balyeku Nelson", "M&E Officer", "OPM M&E", "Headquarters"),
-                                        StaffMemberInfo("st_2", "Kasoma", "Fredrick", "Kasoma Fredrick", "Principal Officer", "DOR-Kampala", "Headquarters"),
-                                        StaffMemberInfo("st_3", "Tamale", "Mark", "Tamale Mark", "Ass. M&E Officer", "OPM M&E", "Headquarters")
-                                    )
-                                    val rawStaff = registeredStaffList.ifEmpty { defaultSampleStaff }
+                                    val rawStaff = registeredStaffList
 
                                     // Token-based Filter: Exclude logged-in user
                                     val currentUserTokens = profile.fullName.trim().lowercase().split("\\s+".toRegex()).filter { it.length > 1 }

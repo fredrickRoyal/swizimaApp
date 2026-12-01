@@ -1,0 +1,5 @@
+com.swizima.stafftracker.test.app-updated_navigation_xml-0 /home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/build/generated/updated_navigation_xml/debugAndroidTest
+com.swizima.stafftracker.test.app-packageDebugAndroidTestResources-1 /home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/build/intermediates/incremental/debugAndroidTest/packageDebugAndroidTestResources/merged.dir
+com.swizima.stafftracker.test.app-packageDebugAndroidTestResources-2 /home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/build/intermediates/incremental/debugAndroidTest/packageDebugAndroidTestResources/stripped.dir
+com.swizima.stafftracker.test.app-debugAndroidTest-3 /home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/build/intermediates/merged_res/debugAndroidTest/mergeDebugAndroidTestResources
+gradleHome-0 /home/kasoma/.gradle

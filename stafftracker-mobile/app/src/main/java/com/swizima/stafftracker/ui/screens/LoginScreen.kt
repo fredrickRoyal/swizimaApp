@@ -21,10 +21,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.Assignment
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.FlightTakeoff
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -258,23 +256,10 @@ fun LoginScreen(
                     }
 
                     Text(
-                        text = "A simple platform for notifying senior management about out-of-office engagements, improving oversight and accountability.",
+                        text = "A simple platform for notifying out of office engagements and feedback.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.85f)
                     )
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.FlightTakeoff, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Out-of-Office travel, meetings, workshops & field trips", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.9f))
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.AutoMirrored.Filled.Assignment, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Official duties, progress & follow-up tracking", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.9f))
-                        }
-                    }
                 }
             }
 
@@ -290,7 +275,7 @@ fun LoginScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Text(
-                        text = if (challengeInfo == null) "Staff Identification & OTP Sign In" else "Verify One-Time Password (OTP)",
+                        text = if (challengeInfo == null) "Sign in" else "Verify One-Time Password (OTP)",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimaryNavy

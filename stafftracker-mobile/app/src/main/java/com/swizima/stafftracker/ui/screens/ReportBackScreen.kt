@@ -86,6 +86,7 @@ import java.util.Locale
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReportBackScreen(
+    profile: com.swizima.stafftracker.data.StaffProfile,
     notificationId: String,
     onNavigateBack: () -> Unit
 ) {
@@ -94,7 +95,7 @@ fun ReportBackScreen(
 
     val notification = OutOfOfficeRepository.notifications.find { it.id == notificationId }
 
-    if (notification == null) {
+    if (notification == null || (notification.staffMemberId != profile.staffId && !notification.officerName.equals(profile.fullName, ignoreCase = true))) {
         Scaffold(
             topBar = {
                 TopAppBar(
@@ -577,7 +578,7 @@ fun ReportBackScreen(
                             managementActions.add(
                                 ReportBackManagementAction(
                                     followUpAction = "",
-                                    responsibleOfficer = notification.unitHeadName ?: "Balyeku Nelson",
+                                    responsibleOfficer = notification.unitHeadName ?: "",
                                     targetDate = actualReturnDate
                                 )
                             )

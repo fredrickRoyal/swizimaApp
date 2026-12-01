@@ -9,6 +9,20 @@ export const routes: Routes = [
     loadComponent: () => import('./features/auth/login').then((m) => m.Login),
   },
   {
+    path: 'out-of-office/:id/email-action',
+    title: 'Review Out-of-Office Notification · Staff Out-of-Office Tracker',
+    loadComponent: () =>
+      import('./features/out-of-office/email-action/email-action').then(
+        (m) => m.OutOfOfficeEmailAction
+      ),
+  },
+  {
+    path: 'out-of-office/:id/view-report',
+    title: 'View Activity Report (Section A & B) · Staff Out-of-Office Tracker',
+    loadComponent: () =>
+      import('./features/out-of-office/view-report/view-report').then((m) => m.ViewReport),
+  },
+  {
     path: '',
     canActivate: [authGuard],
     loadComponent: () => import('./layout/shell/shell').then((m) => m.Shell),
@@ -47,12 +61,6 @@ export const routes: Routes = [
         title: 'Report Back & Management Action · Staff Out-of-Office Tracker',
         loadComponent: () =>
           import('./features/out-of-office/report-back/report-back').then((m) => m.ReportBack),
-      },
-      {
-        path: 'out-of-office/:id/view-report',
-        title: 'View Activity Report (Section A & B) · Staff Out-of-Office Tracker',
-        loadComponent: () =>
-          import('./features/out-of-office/view-report/view-report').then((m) => m.ViewReport),
       },
       {
         path: 'duty-tracker',

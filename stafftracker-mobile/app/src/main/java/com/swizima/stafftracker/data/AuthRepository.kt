@@ -21,7 +21,7 @@ data class OtpChallengeInfo(
     val identifier: String,
     val maskedIdentifier: String,
     val loginMode: String,
-    val mockCode: String = "123456"
+    val mockCode: String? = null
 )
 
 object AuthRepository {
@@ -68,8 +68,8 @@ object AuthRepository {
             val isLoggedIn = prefs.getBoolean(KEY_IS_LOGGED_IN, false)
             if (!isLoggedIn) return null
 
-            val staffId = prefs.getString(KEY_STAFF_ID, "9146152c-3396-4869-b978-8aa55f42999a") ?: "9146152c-3396-4869-b978-8aa55f42999a"
-            val name = prefs.getString(KEY_STAFF_NAME, "Tamale Mark") ?: "Tamale Mark"
+            val staffId = prefs.getString(KEY_STAFF_ID, null) ?: return null
+            val name = prefs.getString(KEY_STAFF_NAME, null) ?: return null
             val email = prefs.getString(KEY_STAFF_EMAIL, null)?.takeIf { it.isNotBlank() }
             val phone = prefs.getString(KEY_STAFF_PHONE, "") ?: ""
             val position = prefs.getString(KEY_STAFF_POSITION, "Officer") ?: "Officer"
@@ -98,52 +98,12 @@ object AuthRepository {
         val channel = if (mode == "email") "EMAIL" else "SMS"
         val apiResult = ApiClient.requestAuthOtp(identifier, mode, channel)
 
-        apiResult.getOrElse {
-            val clean = identifier.trim()
-            val masked = if (mode == "email") {
-                val parts = clean.split("@")
-                if (parts.size == 2 && parts[0].length > 2) {
-                    "${parts[0].take(2)}***@${parts[1]}"
-                } else clean
-            } else {
-                if (clean.length > 6) {
-                    "${clean.take(4)}****${clean.takeLast(3)}"
-                } else clean
-            }
-
-            OtpChallengeInfo(
-                otpReference = "REF-${System.currentTimeMillis() % 100000}",
-                identifier = clean,
-                maskedIdentifier = masked,
-                loginMode = mode,
-                mockCode = "123456"
-            )
-        }
+        apiResult.getOrThrow()
     }
 
     suspend fun verifyOtp(challenge: OtpChallengeInfo, inputCode: String): StaffProfile = withContext(Dispatchers.IO) {
         val apiResult = ApiClient.verifyAuthOtp(challenge.otpReference, challenge.identifier, inputCode)
 
-        apiResult.getOrElse {
-            val isEmail = challenge.loginMode == "email"
-            val identifier = challenge.identifier
-
-            val isNelson = identifier.contains("nelson", ignoreCase = true) || identifier.contains("balyeku", ignoreCase = true)
-            val fullName = if (isNelson) "Balyeku Nelson" else "Tamale Mark"
-            val position = if (isNelson) "M&E Officer" else "Officer"
-            val role = if (isNelson) "DEPARTMENT_HEAD" else "STAFF_OFFICER"
-
-            StaffProfile(
-                staffId = if (isNelson) "658e7fa3-498b-4557-bae0-a5c95bf549b0" else "9146152c-3396-4869-b978-8aa55f42999a",
-                fullName = fullName,
-                email = if (isEmail) identifier else "marktamale99@gmail.com",
-                phone = if (!isEmail) identifier else "+256775289002",
-                position = position,
-                role = role,
-                department = "Department of Refugees",
-                organizationName = "Office of the Prime Minister (OPM)",
-                loginMode = challenge.loginMode
-            )
-        }
+        apiResult.getOrThrow()
     }
 }

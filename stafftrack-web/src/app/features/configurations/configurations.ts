@@ -4,12 +4,15 @@ import {
   BillingModel,
   BillingPlanStatus,
   ClientBillingPlan,
+  MobileAppRelease,
   NotificationChannelConfig,
   NotificationSupervisor,
   SupervisorCategory,
   SupervisorNotificationStatus,
 } from '../../core/models/stafftrack.models';
+import { AuthService } from '../../core/services/auth.service';
 import { ConfirmService } from '../../core/services/confirm.service';
+import { StaffTrackApiService } from '../../core/services/stafftrack-api.service';
 import { StaffTrackStore } from '../../core/services/stafftrack.store';
 import { Icon } from '../../shared/icon/icon';
 import { Pagination } from '../../shared/pagination/pagination';
@@ -20,7 +23,7 @@ interface ClientOption {
   clientCode: string;
 }
 
-type ConfigTab = 'SUPERVISORS' | 'CHANNELS' | 'BILLING';
+type ConfigTab = 'SUPERVISORS' | 'CHANNELS' | 'APK_RELEASES' | 'BILLING';
 
 @Component({
   selector: 'app-configurations',
@@ -299,8 +302,8 @@ type ConfigTab = 'SUPERVISORS' | 'CHANNELS' | 'BILLING';
         <div class="page-title">
           <h1>Configurations</h1>
           <p>
-            Manage the Supervisors List, active Notification &amp; OTP Delivery Channels, and client
-            billing plans.
+            Manage the Supervisors List, active Notification &amp; OTP Delivery Channels, Mobile
+            App APK releases, and client billing plans.
           </p>
         </div>
       </header>
@@ -363,6 +366,19 @@ type ConfigTab = 'SUPERVISORS' | 'CHANNELS' | 'BILLING';
             <app-icon name="settings" />
             <span>Delivery Channels</span>
             <span class="tab-count">{{ store.activeChannelCount() }}/{{ store.channelConfigs().length }}</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            class="tab-btn"
+            [class.active]="activeTab() === 'APK_RELEASES'"
+            [attr.aria-selected]="activeTab() === 'APK_RELEASES'"
+            (click)="activeTab.set('APK_RELEASES')"
+          >
+            <app-icon name="download" />
+            <span>Mobile App (APK)</span>
+            <span class="tab-count">{{ store.apkReleases().length }}</span>
           </button>
 
           <button
@@ -696,6 +712,190 @@ type ConfigTab = 'SUPERVISORS' | 'CHANNELS' | 'BILLING';
               </tbody>
             </table>
           </div>
+        }
+
+        <!-- TAB 2B: MOBILE APP (APK) RELEASES -->
+        @if (activeTab() === 'APK_RELEASES') {
+          <div style="padding: 1rem 1.25rem 0">
+            <div class="info-banner">
+              <app-icon name="download" />
+              <span>
+                Upload Android <strong>.apk</strong> builds for Staff Out-of-Office Tracker and
+                toggle each build between <strong>Published</strong> and
+                <strong>Unpublished</strong>. Published builds are immediately available at
+                <code class="cell-mono" style="font-size: 0.8rem">/api/v1/stafftrack/apk-releases/latest/download</code>.
+              </span>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <label class="search-box" style="max-width: 320px">
+              <span class="search-icon"><app-icon name="search" /></span>
+              <input
+                type="search"
+                name="apkSearchQuery"
+                class="input"
+                placeholder="Search version, filename, or notes..."
+                [ngModel]="apkSearchQuery()"
+                (ngModelChange)="apkSearchQuery.set($event); apkPage.set(0)"
+              />
+            </label>
+
+            <select
+              name="apkPublishFilter"
+              class="select filter-select"
+              aria-label="Filter APK releases by publication status"
+              [ngModel]="apkPublishFilter()"
+              (ngModelChange)="apkPublishFilter.set($event); apkPage.set(0)"
+            >
+              <option value="ALL">All statuses</option>
+              <option value="PUBLISHED">Published</option>
+              <option value="UNPUBLISHED">Unpublished</option>
+            </select>
+
+            <span class="toolbar-spacer"></span>
+
+            @if (store.publishedApkCount() > 0) {
+              <a
+                [href]="latestApkDownloadUrl()"
+                class="btn"
+                download
+                title="Download latest published APK"
+              >
+                <app-icon name="download" />
+                <span>Latest Published APK</span>
+              </a>
+            }
+
+            <button
+              type="button"
+              class="btn"
+              [disabled]="store.apiLoading()"
+              (click)="store.loadApkReleases()"
+            >
+              <app-icon name="refresh" />
+              <span>Refresh</span>
+            </button>
+
+            <button type="button" class="btn btn-primary" (click)="openApkUploadDialog()">
+              <app-icon name="plus" />
+              <span>Upload APK</span>
+            </button>
+          </div>
+
+          <div tabindex="0" role="region" aria-labelledby="apk-releases-caption" class="table-wrapper">
+            <table class="data-table">
+              <caption id="apk-releases-caption">
+                Uploaded Android APK builds, version details, file size, and publication status
+              </caption>
+              <thead>
+                <tr>
+                  <th>Version &amp; App</th>
+                  <th>APK File &amp; Size</th>
+                  <th>Release Notes</th>
+                  <th>Uploaded</th>
+                  <th>Status</th>
+                  <th class="ta-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (rel of pagedApkReleases(); track rel.id) {
+                  <tr>
+                    <th>
+                      <div class="cell-stack">
+                        <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap">
+                          <span class="cell-primary">v{{ rel.versionName }}</span>
+                          @if (rel.versionCode != null) {
+                            <span class="badge badge-info">Build {{ rel.versionCode }}</span>
+                          }
+                        </div>
+                        <span class="cell-secondary">{{ rel.appName }}</span>
+                      </div>
+                    </th>
+                    <td data-label="APK File & Size">
+                      <div class="cell-stack">
+                        <span class="cell-mono" style="font-size: 0.83rem; font-weight: 600">
+                          {{ rel.originalFilename }}
+                        </span>
+                        <span class="cell-secondary">
+                          {{ formatFileSize(rel.fileSizeBytes) }}
+                          @if (rel.sha256Checksum) {
+                            · SHA-256: <span class="cell-mono">{{ rel.sha256Checksum.slice(0, 12) }}…</span>
+                          }
+                        </span>
+                      </div>
+                    </td>
+                    <td data-label="Release Notes" style="max-width: 340px">
+                      <span style="font-size: 0.84rem; color: var(--text-muted)">
+                        {{ rel.releaseNotes || '—' }}
+                      </span>
+                    </td>
+                    <td data-label="Uploaded">
+                      <div class="cell-stack">
+                        <span style="font-size: 0.84rem">{{ rel.createdAt }}</span>
+                        @if (rel.uploadedBy) {
+                          <span class="cell-secondary">{{ rel.uploadedBy }}</span>
+                        }
+                      </div>
+                    </td>
+                    <td data-label="Status">
+                      <div class="cell-stack">
+                        <span [class]="rel.published ? 'badge badge-success' : 'badge badge-warning'" style="width: fit-content">
+                          {{ rel.published ? 'Published' : 'Unpublished' }}
+                        </span>
+                        @if (rel.published && rel.publishedAt) {
+                          <span class="cell-secondary">{{ rel.publishedAt }}</span>
+                        }
+                      </div>
+                    </td>
+                    <td data-label="Actions" class="ta-right">
+                      <div class="row-actions">
+                        <button
+                          type="button"
+                          [class]="rel.published ? 'btn btn-sm' : 'btn btn-sm btn-primary'"
+                          (click)="toggleApkPublished(rel)"
+                        >
+                          <span>{{ rel.published ? 'Unpublish' : 'Publish' }}</span>
+                        </button>
+                        <a
+                          [href]="apkDownloadUrl(rel)"
+                          class="btn btn-sm icon-btn"
+                          download
+                          title="Download APK"
+                          [attr.aria-label]="'Download APK v' + rel.versionName"
+                        >
+                          <app-icon name="download" />
+                        </a>
+                        <button
+                          type="button"
+                          class="btn btn-sm btn-danger icon-btn"
+                          title="Delete APK release"
+                          [attr.aria-label]="'Delete APK v' + rel.versionName"
+                          (click)="store.deleteApkRelease(rel.id)"
+                        >
+                          <app-icon name="trash" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="6" style="text-align: center; padding: 2.2rem; color: var(--text-muted)">
+                      No APK builds uploaded yet. Click "+ Upload APK" to upload an Android .apk file.
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+
+          <app-pagination
+            [page]="apkPage()"
+            [size]="apkPageSize()"
+            [total]="filteredApkReleases().length"
+            (pageChange)="apkPage.set($event)"
+            (sizeChange)="apkPageSize.set($event)"
+          />
         }
 
         <!-- TAB 3: CLIENT BILLING PLANS -->
@@ -1075,6 +1275,145 @@ type ConfigTab = 'SUPERVISORS' | 'CHANNELS' | 'BILLING';
         </div>
       }
 
+      <!-- Upload Mobile App APK Modal -->
+      @if (apkDialogOpen()) {
+        <div class="modal-backdrop">
+          <div
+            class="modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="apk-dialog-title"
+          >
+            <div class="modal-header">
+              <h2 id="apk-dialog-title">Upload Mobile App APK</h2>
+              <button
+                type="button"
+                class="btn btn-sm btn-ghost"
+                aria-label="Close Upload APK dialog"
+                (click)="closeApkUploadDialog()"
+              >
+                <app-icon name="close" />
+              </button>
+            </div>
+
+            <form (ngSubmit)="submitApkUpload()">
+              <div class="modal-body">
+                @if (apkFormError()) {
+                  <div class="error-banner" role="alert">
+                    <div style="display: flex; align-items: center; gap: 0.45rem">
+                      <app-icon name="alert" />
+                      <span>{{ apkFormError() }}</span>
+                    </div>
+                  </div>
+                }
+
+                <div class="form-grid">
+                  <div class="field field-full">
+                    <label for="apk-file">APK File (.apk) *</label>
+                    <input
+                      id="apk-file"
+                      type="file"
+                      name="apkFile"
+                      class="input"
+                      accept=".apk,application/vnd.android.package-archive"
+                      required
+                      (change)="onApkFileSelected($event)"
+                    />
+                    @if (selectedApkFile(); as file) {
+                      <small style="color: var(--text-muted)">
+                        Selected: <strong>{{ file.name }}</strong> ({{ formatFileSize(file.size) }})
+                      </small>
+                    }
+                  </div>
+
+                  <div class="field field-full">
+                    <label for="apk-app-name">Application Name *</label>
+                    <input
+                      id="apk-app-name"
+                      type="text"
+                      name="apkAppName"
+                      class="input"
+                      required
+                      [(ngModel)]="apkForm.appName"
+                      placeholder="Staff Out-of-Office Tracker"
+                    />
+                  </div>
+
+                  <div class="field">
+                    <label for="apk-version-name">Version Name *</label>
+                    <input
+                      id="apk-version-name"
+                      type="text"
+                      name="apkVersionName"
+                      class="input"
+                      required
+                      autocorrect="off"
+                      autocapitalize="none"
+                      spellcheck="false"
+                      [(ngModel)]="apkForm.versionName"
+                      (ngModelChange)="apkFormError.set('')"
+                      placeholder="e.g. 1.0.0"
+                    />
+                  </div>
+
+                  <div class="field">
+                    <label for="apk-version-code">Version Code / Build # (Optional)</label>
+                    <input
+                      id="apk-version-code"
+                      type="number"
+                      min="1"
+                      name="apkVersionCode"
+                      class="input"
+                      [(ngModel)]="apkForm.versionCode"
+                      placeholder="e.g. 1"
+                    />
+                  </div>
+
+                  <div class="field field-full">
+                    <label for="apk-notes">Release Notes (Optional)</label>
+                    <textarea
+                      id="apk-notes"
+                      name="apkReleaseNotes"
+                      class="textarea"
+                      rows="3"
+                      [(ngModel)]="apkForm.releaseNotes"
+                      placeholder="Summarize what changed in this mobile build..."
+                    ></textarea>
+                  </div>
+
+                  <div class="field field-full">
+                    <label class="channel-check-label" for="apk-publish-now">
+                      <input
+                        type="checkbox"
+                        id="apk-publish-now"
+                        name="apkPublishImmediately"
+                        [(ngModel)]="apkForm.publishImmediately"
+                      />
+                      <span>Publish immediately after upload</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <div class="modal-footer">
+                <button
+                  type="button"
+                  class="btn"
+                  [disabled]="apkUploading()"
+                  (click)="closeApkUploadDialog()"
+                >
+                  Cancel
+                </button>
+                <button type="submit" class="btn btn-primary" [disabled]="apkUploading()">
+                  <app-icon name="check" />
+                  <span>{{ apkUploading() ? 'Uploading APK...' : 'Upload APK' }}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      }
+
       <!-- New / Edit Billing Plan Modal -->
       @if (dialogOpen()) {
         <div class="modal-backdrop">
@@ -1269,11 +1608,153 @@ type ConfigTab = 'SUPERVISORS' | 'CHANNELS' | 'BILLING';
 })
 export class Configurations {
   protected readonly store = inject(StaffTrackStore);
+  private readonly api = inject(StaffTrackApiService);
+  private readonly auth = inject(AuthService);
   private readonly confirm = inject(ConfirmService);
   protected readonly Math = Math;
   protected readonly Boolean = Boolean;
 
   protected readonly activeTab = signal<ConfigTab>('SUPERVISORS');
+
+  // ---------- Mobile App APK Releases State ----------
+  protected readonly apkSearchQuery = signal('');
+  protected readonly apkPublishFilter = signal<'ALL' | 'PUBLISHED' | 'UNPUBLISHED'>('ALL');
+  protected readonly apkDialogOpen = signal(false);
+  protected readonly apkUploading = signal(false);
+  protected readonly apkFormError = signal('');
+  protected readonly selectedApkFile = signal<File | null>(null);
+  protected readonly apkPageSize = signal(10);
+  protected readonly apkPage = signal(0);
+
+  protected apkForm = {
+    appName: 'Staff Out-of-Office Tracker',
+    versionName: '',
+    versionCode: undefined as number | undefined,
+    releaseNotes: '',
+    publishImmediately: true,
+  };
+
+  protected readonly filteredApkReleases = computed(() => {
+    const q = this.apkSearchQuery().trim().toLowerCase();
+    const pub = this.apkPublishFilter();
+    return this.store.apkReleases().filter((r) => {
+      if (pub === 'PUBLISHED' && !r.published) return false;
+      if (pub === 'UNPUBLISHED' && r.published) return false;
+      if (!q) return true;
+      return (
+        r.versionName.toLowerCase().includes(q) ||
+        r.appName.toLowerCase().includes(q) ||
+        r.originalFilename.toLowerCase().includes(q) ||
+        (r.releaseNotes || '').toLowerCase().includes(q)
+      );
+    });
+  });
+
+  protected readonly pagedApkReleases = computed(() => {
+    const size = this.apkPageSize();
+    const list = this.filteredApkReleases();
+    const maxPage = Math.max(0, Math.ceil(list.length / size) - 1);
+    const start = Math.min(this.apkPage(), maxPage) * size;
+    return list.slice(start, start + size);
+  });
+
+  protected openApkUploadDialog(): void {
+    this.selectedApkFile.set(null);
+    this.apkFormError.set('');
+    const nextCode = this.store.apkReleases().length + 1;
+    this.apkForm = {
+      appName: 'Staff Out-of-Office Tracker',
+      versionName: '',
+      versionCode: nextCode,
+      releaseNotes: '',
+      publishImmediately: true,
+    };
+    this.apkDialogOpen.set(true);
+  }
+
+  protected closeApkUploadDialog(): void {
+    if (this.apkUploading()) return;
+    this.apkDialogOpen.set(false);
+    this.apkFormError.set('');
+  }
+
+  protected onApkFileSelected(event: Event): void {
+    const input = event.target as HTMLInputElement | null;
+    const file = input?.files?.[0] || null;
+    this.selectedApkFile.set(file);
+    this.apkFormError.set('');
+    if (file && !this.apkForm.versionName.trim()) {
+      const match = file.name.match(/v?(\d+\.\d+(?:\.\d+)?)/i);
+      if (match?.[1]) {
+        this.apkForm.versionName = match[1];
+      }
+    }
+  }
+
+  protected submitApkUpload(): void {
+    const file = this.selectedApkFile();
+    if (!file) {
+      this.apkFormError.set('Please select an Android .apk file to upload.');
+      return;
+    }
+    if (!file.name.toLowerCase().endsWith('.apk')) {
+      this.apkFormError.set('Only .apk package files are supported.');
+      return;
+    }
+    if (!this.apkForm.versionName.trim()) {
+      this.apkFormError.set('Please enter the Version Name (e.g. 1.0.0).');
+      return;
+    }
+
+    this.apkUploading.set(true);
+    this.apkFormError.set('');
+
+    this.store.uploadApkRelease(
+      {
+        file,
+        appName: this.apkForm.appName.trim() || 'Staff Out-of-Office Tracker',
+        versionName: this.apkForm.versionName.trim(),
+        versionCode:
+          this.apkForm.versionCode != null && Number(this.apkForm.versionCode) > 0
+            ? Number(this.apkForm.versionCode)
+            : undefined,
+        releaseNotes: this.apkForm.releaseNotes.trim() || undefined,
+        publishImmediately: this.apkForm.publishImmediately,
+        uploadedBy: this.auth.session()?.fullName || 'Administrator',
+      },
+      () => {
+        this.apkUploading.set(false);
+        this.apkDialogOpen.set(false);
+      },
+      (errMsg) => {
+        this.apkUploading.set(false);
+        this.apkFormError.set(errMsg);
+      }
+    );
+  }
+
+  protected toggleApkPublished(rel: MobileAppRelease): void {
+    this.store.updateApkPublishStatus(rel.id, !rel.published);
+  }
+
+  protected apkDownloadUrl(rel: MobileAppRelease): string {
+    return this.api.getApkDownloadUrl(rel.id);
+  }
+
+  protected latestApkDownloadUrl(): string {
+    return this.api.getLatestPublishedApkDownloadUrl();
+  }
+
+  protected formatFileSize(bytes: number | undefined): string {
+    if (!bytes || bytes <= 0) return '0 B';
+    if (bytes >= 1024 * 1024) {
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    }
+    if (bytes >= 1024) {
+      return `${(bytes / 1024).toFixed(1)} KB`;
+    }
+    return `${bytes} B`;
+  }
 
   // ---------- Notification Supervisors State ----------
   protected readonly supSearchQuery = signal('');

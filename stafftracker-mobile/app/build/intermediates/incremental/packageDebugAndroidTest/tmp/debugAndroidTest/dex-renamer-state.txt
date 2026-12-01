@@ -1,0 +1,10 @@
+#Tue Dec 01 09:51:56 EAT 2026
+base.0=/home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/build/intermediates/dex/debugAndroidTest/mergeExtDexDebugAndroidTest/classes.dex
+base.1=/home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/build/intermediates/dex/debugAndroidTest/mergeProjectDexDebugAndroidTest/0/classes.dex
+base.2=/home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/build/intermediates/global_synthetics_dex/debugAndroidTest/generateDebugAndroidTestGlobalSynthetics/classes.dex
+path.0=classes.dex
+path.1=0/classes.dex
+path.2=classes.dex
+renamed.0=classes.dex
+renamed.1=classes2.dex
+renamed.2=classes3.dex

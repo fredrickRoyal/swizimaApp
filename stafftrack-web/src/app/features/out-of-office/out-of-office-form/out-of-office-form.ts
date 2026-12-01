@@ -649,8 +649,8 @@ export class OutOfOfficeForm implements OnInit {
   protected attendingWithOthers = false;
   protected attendingRows: AttendingRow[] = [];
   protected selectedUnitHeadKey = '';
-  protected readonly isDeptOrUnitHeadSubmitter = computed(() =>
-    this.auth.isDepartmentOrUnitHead()
+  protected readonly isDeptOrUnitHeadSubmitter = computed(
+    () => this.auth.isDepartmentOrUnitHead() || this.auth.isOverallHead()
   );
 
   protected readonly unitHeadOptions = computed(() => {

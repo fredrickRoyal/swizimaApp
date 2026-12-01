@@ -6,17 +6,28 @@
 # =====================================================================
 server:
   port: ${SERVER_PORT:9080}
+  tomcat:
+    max-swallow-size: -1
+    max-http-form-post-size: ${MAX_UPLOAD_REQUEST_SIZE:260MB}
 
 spring:
   application:
     name: apigateway
+
+  servlet:
+    multipart:
+      # Disable servlet multipart parsing in the proxy gateway so raw multipart/form-data
+      # streams (APK uploads & file attachments) pass straight through to downstream services.
+      enabled: false
+      max-file-size: ${MAX_UPLOAD_SIZE:250MB}
+      max-request-size: ${MAX_UPLOAD_REQUEST_SIZE:260MB}
 
   # Timeouts & HTTP/1.1 configured via GatewayHttpClientConfig (JdkClientHttpRequestFactory,
   # supporting GET/POST/PUT/PATCH/DELETE while preventing h2c ClosedChannelException)
   http:
     clients:
       connect-timeout: ${GATEWAY_CONNECT_TIMEOUT:5s}
-      read-timeout: ${GATEWAY_READ_TIMEOUT:30s}
+      read-timeout: ${GATEWAY_READ_TIMEOUT:180s}
 
   cloud:
     gateway:

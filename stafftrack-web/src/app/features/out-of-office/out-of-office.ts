@@ -446,7 +446,9 @@ export class OutOfOffice {
   protected isPendingUnitHead(item: OutOfOfficeNotification): boolean {
     return (
       item.unitHeadApprovalStatus === 'PENDING_UNIT_HEAD' ||
-      (item.status === 'PENDING_APPROVAL' && item.unitHeadApprovalStatus !== 'ACCEPTED')
+      (item.status === 'PENDING_APPROVAL' &&
+        item.unitHeadApprovalStatus !== 'ACCEPTED' &&
+        item.unitHeadApprovalStatus !== 'REJECTED')
     );
   }
 

@@ -61,7 +61,7 @@ fun AppNavigation() {
         }
 
         composable(Screen.Main.route) {
-            val profile = activeProfile ?: StaffProfile("st_default", "Kasoma Fredrick", "kfredrick35@gmail.com", "+256700408387", "Principal Officer", "DOR-Kampala", "Office of the Prime Minister")
+            val profile = activeProfile ?: AuthRepository.getSavedSession(context) ?: StaffProfile("", "User", null, "", "Officer", "STAFF_OFFICER", "", "")
             MainScreen(
                 profile = profile,
                 onLogout = {
@@ -87,7 +87,7 @@ fun AppNavigation() {
         }
 
         composable(Screen.CreateOutOfOffice.route) {
-            val profile = activeProfile ?: StaffProfile("st_default", "Kasoma Fredrick", "kfredrick35@gmail.com", "+256700408387", "Principal Officer", "DOR-Kampala", "Office of the Prime Minister")
+            val profile = activeProfile ?: AuthRepository.getSavedSession(context) ?: StaffProfile("", "User", null, "", "Officer", "STAFF_OFFICER", "", "")
             CreateOutOfOfficeScreen(
                 profile = profile,
                 onNavigateBack = { navController.popBackStack() }
@@ -111,8 +111,10 @@ fun AppNavigation() {
             route = Screen.ReportBack.route,
             arguments = listOf(navArgument("notificationId") { type = NavType.StringType })
         ) { backStackEntry ->
+            val profile = activeProfile ?: AuthRepository.getSavedSession(context) ?: StaffProfile("", "User", null, "", "Officer", "STAFF_OFFICER", "", "")
             val notificationId = backStackEntry.arguments?.getString("notificationId") ?: ""
             ReportBackScreen(
+                profile = profile,
                 notificationId = notificationId,
                 onNavigateBack = { navController.popBackStack() }
             )

@@ -164,7 +164,7 @@ object ApiClient {
                 identifier = json.optString("identifier", identifier),
                 maskedIdentifier = json.optString("maskedIdentifier", identifier),
                 loginMode = json.optString("loginMode", loginMode),
-                mockCode = "123456"
+                mockCode = null
             )
             Result.success(challenge)
         } catch (e: Exception) {
@@ -200,14 +200,14 @@ object ApiClient {
             }
 
             val profile = StaffProfile(
-                staffId = json.optString("staffId", json.optString("id", "9146152c-3396-4869-b978-8aa55f42999a")),
-                fullName = json.optString("fullName", "Tamale Mark"),
-                email = json.optString("email", if (identifier.contains("@")) identifier else "marktamale99@gmail.com"),
-                phone = json.optString("phone", if (!identifier.contains("@")) identifier else "+256775289002"),
+                staffId = json.optString("staffId", json.optString("id", "")),
+                fullName = json.optString("fullName", ""),
+                email = json.optString("email", if (identifier.contains("@")) identifier else ""),
+                phone = json.optString("phone", if (!identifier.contains("@")) identifier else ""),
                 position = desig,
                 role = sysRole,
-                department = json.optString("department", "Department of Refugees"),
-                organizationName = json.optString("organisationName", "Office of the Prime Minister (OPM)"),
+                department = json.optString("department", ""),
+                organizationName = json.optString("organisationName", ""),
                 loginMode = json.optString("loginMode", "email")
             )
             Result.success(profile)
@@ -228,11 +228,11 @@ object ApiClient {
                 val obj = array.getJSONObject(i)
                 list.add(
                     SupervisorInfo(
-                        id = obj.optString("id", "658e7fa3-498b-4557-bae0-a5c95bf549b0"),
-                        name = obj.optString("name", "Balyeku Nelson"),
-                        email = if (obj.has("email") && !obj.isNull("email")) obj.getString("email") else "nbalyeku@gmail.com",
-                        phone = if (obj.has("phone") && !obj.isNull("phone")) obj.getString("phone") else "+256755148844",
-                        department = if (obj.has("department") && !obj.isNull("department")) obj.getString("department") else "M&E"
+                        id = obj.optString("id", ""),
+                        name = obj.optString("name", ""),
+                        email = if (obj.has("email") && !obj.isNull("email")) obj.getString("email") else null,
+                        phone = if (obj.has("phone") && !obj.isNull("phone")) obj.getString("phone") else null,
+                        department = if (obj.has("department") && !obj.isNull("department")) obj.getString("department") else null
                     )
                 )
             }
@@ -285,18 +285,18 @@ object ApiClient {
                 val obj = array.getJSONObject(i)
                 list.add(
                     DesignationInfo(
-                        id = obj.optString("id", "03d36c8e-5074-4149-9321-720bf3c3791e"),
-                        code = obj.optString("code", "OPM"),
-                        name = obj.optString("name", "Office of the Prime Minister (OPM)"),
-                        organisationType = obj.optString("organisationType", "Government Ministry / Agency"),
-                        contactPerson = obj.optString("contactPerson", "Kasoma Fredrick"),
-                        email = obj.optString("email", "kfredrick35@gmail.com"),
-                        phone = obj.optString("phone", "+256 700 408 387"),
-                        city = obj.optString("city", "Kampala"),
-                        country = obj.optString("country", "Uganda"),
-                        address = obj.optString("address", "Plot 9-11 Apollo Kaggwa Road, Kampala"),
+                        id = obj.optString("id", ""),
+                        code = obj.optString("code", ""),
+                        name = obj.optString("name", ""),
+                        organisationType = obj.optString("organisationType", ""),
+                        contactPerson = obj.optString("contactPerson", ""),
+                        email = obj.optString("email", ""),
+                        phone = obj.optString("phone", ""),
+                        city = obj.optString("city", ""),
+                        country = obj.optString("country", ""),
+                        address = obj.optString("address", ""),
                         status = obj.optString("status", "ACTIVE"),
-                        createdAt = obj.optString("createdAt", "2026-11-26")
+                        createdAt = obj.optString("createdAt", "")
                     )
                 )
             }
@@ -311,10 +311,10 @@ object ApiClient {
 
     suspend fun fetchOutOfOfficeNotifications(
         role: String = "STAFF_OFFICER",
-        staffMemberId: String = "9146152c-3396-4869-b978-8aa55f42999a",
-        officerName: String = "Tamale Mark",
-        callerEmail: String = "marktamale99@gmail.com",
-        callerPhone: String = "+256775289002"
+        staffMemberId: String = "",
+        officerName: String = "",
+        callerEmail: String = "",
+        callerPhone: String = ""
     ): Result<List<OutOfOfficeNotification>> = withContext(Dispatchers.IO) {
         try {
             val encName = Uri.encode(officerName)
@@ -572,12 +572,12 @@ object ApiClient {
 
             val notification = OutOfOfficeNotification(
                 id = obj.optString("id", id),
-                referenceNumber = obj.optString("referenceNumber", "OOO-100"),
+                referenceNumber = obj.optString("referenceNumber", ""),
                 staffMemberId = obj.optString("staffMemberId"),
-                officerName = obj.optString("officerName", "Tamale Mark"),
-                officerRole = obj.optString("officerRole", "Principal Officer"),
-                department = obj.optString("department", "Department of Refugees"),
-                dutyStation = obj.optString("dutyStation", "DOR-Kampala"),
+                officerName = obj.optString("officerName", ""),
+                officerRole = obj.optString("officerRole", ""),
+                department = obj.optString("department", ""),
+                dutyStation = obj.optString("dutyStation", ""),
                 engagementType = engagementType,
                 customEngagementType = customEngagementType,
                 destination = obj.optString("destination", ""),
@@ -694,7 +694,7 @@ object ApiClient {
             }
 
             val payload = JSONObject().apply {
-                put("staffMemberId", dto.staffMemberId ?: "9146152c-3396-4869-b978-8aa55f42999a")
+                if (!dto.staffMemberId.isNullOrBlank()) put("staffMemberId", dto.staffMemberId)
                 put("officerName", dto.officerName)
                 put("officerRole", dto.officerRole)
                 put("department", dto.department)

@@ -50,13 +50,10 @@ public class StaffTrackDataSeeder implements CommandLineRunner {
     @Override
     @Transactional
     public void run(String... args) {
-        Organisation opm = seedDefaultOrganisation();
+        seedDefaultOrganisation();
         seedDepartments();
         seedDesignations();
         seedDutyStations();
-        StaffMember fredrickStaff = seedStaffMembers();
-        seedDefaultUserAndAssignment(opm, fredrickStaff);
-        seedDefaultSupervisor(opm);
         notificationChannelConfigService.seedMissingDefaults();
     }
 
