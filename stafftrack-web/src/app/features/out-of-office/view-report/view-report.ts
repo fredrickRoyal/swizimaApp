@@ -20,6 +20,7 @@ import {
 import {
   GeneralFileAttachmentApiDto,
   StaffTrackApiService,
+  sanitizeOutOfOfficeId,
 } from '../../../core/services/stafftrack-api.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { StaffTrackStore } from '../../../core/services/stafftrack.store';
@@ -498,11 +499,11 @@ interface BarcodeBar {
                   <td>{{ item.hostOrganization }}</td>
                 </tr>
                 <tr>
-                  <th>Planned Start Date</th>
-                  <td>{{ item.startDate }}</td>
-                  <th>Planned Return Date</th>
+                  <th>Planned Start</th>
+                  <td>{{ item.startDate }} · {{ item.timeNotApplicable || (!item.startTime && !item.endTime) ? 'Time not applicable' : (item.startTime ? item.startTime.slice(0, 5) : '—') }}</td>
+                  <th>Planned Return</th>
                   <td>
-                    {{ item.endDate }}
+                    {{ item.endDate }} · {{ item.timeNotApplicable || (!item.startTime && !item.endTime) ? 'Time not applicable' : (item.endTime ? item.endTime.slice(0, 5) : '—') }}
                     ({{ store.computeDurationDays(item.startDate, item.endDate) }} day(s))
                   </td>
                 </tr>
@@ -892,7 +893,7 @@ export class ViewReport implements OnInit {
   }
 
   ngOnInit(): void {
-    const id = this.route.snapshot.paramMap.get('id') || '';
+    const id = sanitizeOutOfOfficeId(this.route.snapshot.paramMap.get('id'));
     this.noticeId.set(id);
     if (!id) {
       this.reportLoading.set(false);
@@ -907,7 +908,11 @@ export class ViewReport implements OnInit {
       (loaded) => {
         this.loadedNotice.set(loaded);
         this.reportLoading.set(false);
-        if ((loaded.supervisorConfirmationStatus || 'NEW') === 'NEW') {
+        if (
+          this.auth.isAuthenticated() &&
+          !this.auth.isStaffOfficer() &&
+          (loaded.supervisorConfirmationStatus || 'NEW') === 'NEW'
+        ) {
           this.store.markNotificationAsRead(loaded.id, confirmedBy, true);
         }
       },

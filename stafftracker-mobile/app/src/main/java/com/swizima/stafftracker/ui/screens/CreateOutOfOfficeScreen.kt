@@ -114,9 +114,16 @@ fun CreateOutOfOfficeScreen(
     var endDate by remember { mutableStateOf("2026-12-01") }
     var showStartDatePicker by remember { mutableStateOf(false) }
     var showEndDatePicker by remember { mutableStateOf(false) }
-
     val startDatePickerState = rememberDatePickerState()
     val endDatePickerState = rememberDatePickerState()
+    var timeNotApplicable by remember { mutableStateOf(false) }
+    
+    var startTime by remember { mutableStateOf("08:00 AM") }
+    var expectedReturnTime by remember { mutableStateOf("05:00 PM") }
+    var expandedStartTime by remember { mutableStateOf(false) }
+    var expandedReturnTime by remember { mutableStateOf(false) }
+    
+    val timeOptions = listOf("06:00 AM", "07:00 AM", "08:00 AM", "09:00 AM", "10:00 AM", "11:00 AM", "12:00 PM", "01:00 PM", "02:00 PM", "03:00 PM", "04:00 PM", "05:00 PM", "06:00 PM", "07:00 PM", "08:00 PM")
 
     // Step 2 State
     val purposeItems = remember { mutableStateListOf("") }
@@ -147,7 +154,17 @@ fun CreateOutOfOfficeScreen(
             (!attendingWithOthers || (coAttendingOfficers.isNotEmpty() && coAttendingOfficers.all { it.name.isNotBlank() }))
 
     LaunchedEffect(Unit) {
-        ApiClient.fetchSupervisors().onSuccess { supervisorsList = it }
+        ApiClient.fetchSupervisors().onSuccess { allSupervisors ->
+            val activeSupervisors = allSupervisors.filter { it.status.equals("ACTIVE", ignoreCase = true) }
+            val isStaffOfficer = profile.role.equals("STAFF_OFFICER", ignoreCase = true) || profile.role.equals("OFFICER", ignoreCase = true)
+            val isDeptOrUnitHead = profile.role.equals("DEPARTMENT_HEAD", ignoreCase = true) || profile.role.equals("UNIT_HEAD", ignoreCase = true)
+            
+            supervisorsList = when {
+                isStaffOfficer -> activeSupervisors.filter { it.category.equals("UNIT_HEAD", ignoreCase = true) }
+                isDeptOrUnitHead -> activeSupervisors.filter { it.category.equals("OVERALL_HEAD", ignoreCase = true) }
+                else -> activeSupervisors
+            }
+        }
         ApiClient.fetchStaffMembers().onSuccess { registeredStaffList = it }
     }
 
@@ -167,11 +184,24 @@ fun CreateOutOfOfficeScreen(
         }
     }
 
+    fun normalizeToIsoTime(raw: String): String {
+        return try {
+            val sdfIn = SimpleDateFormat("hh:mm a", Locale.getDefault())
+            val sdfOut = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+            val date = sdfIn.parse(raw)
+            if (date != null) sdfOut.format(date) else "08:00:00"
+        } catch (_: Exception) {
+            "08:00:00"
+        }
+    }
+
     // Submission Helper Function
     fun executeNotificationSubmission() {
         val mainPurpose = purposeItems.firstOrNull { it.isNotBlank() } ?: "Assignment"
         val isoStartDate = normalizeToIsoDate(startDate)
         val isoEndDate = normalizeToIsoDate(endDate)
+        val isoStartTime = if (startDate == endDate && !timeNotApplicable) normalizeToIsoTime(startTime) else null
+        val isoEndTime = if (startDate == endDate && !timeNotApplicable) normalizeToIsoTime(expectedReturnTime) else null
 
         val sup = selectedSupervisor ?: return
 
@@ -188,6 +218,8 @@ fun CreateOutOfOfficeScreen(
                 hostOrganization = hostOrg,
                 startDate = isoStartDate,
                 endDate = isoEndDate,
+                startTime = isoStartTime,
+                endTime = isoEndTime,
                 purpose = mainPurpose,
                 purposeList = purposeItems.filter { it.isNotBlank() },
                 attendingWithOthers = attendingWithOthers,
@@ -206,11 +238,13 @@ fun CreateOutOfOfficeScreen(
             isSubmitting = false
 
             apiResult.onSuccess { created ->
+                isSubmitting = false
                 submissionSuccessMessage = "✅ Successfully submitted to StaffTrack API Server! Ref: ${created.referenceNumber}"
                 Toast.makeText(ctx, "✅ Successfully submitted to StaffTrack API Server!", Toast.LENGTH_LONG).show()
                 delay(2500L)
                 onNavigateBack()
             }.onFailure { err ->
+                isSubmitting = false
                 // On Failure: STAY ON PAGE! Display error message banner for 30 seconds!
                 val detailedErr = err.message ?: "Could not connect to API server at 154.72.196.32:9080"
                 submissionErrorMessage = "⚠️ API Connection Error: $detailedErr. Please review your connection and tap Submit again."
@@ -284,7 +318,9 @@ fun CreateOutOfOfficeScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("are you sure you want to submit this out of office notification?", style = MaterialTheme.typography.bodyMedium)
                     Text("Destination: $destination", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
-                    Text("Dates: $startDate to $endDate", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    
+                    val timeString = if (startDate == endDate && !timeNotApplicable) ", $startTime to $expectedReturnTime" else ""
+                    Text("Date: $startDate to $endDate$timeString", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
             confirmButton = {
@@ -607,12 +643,89 @@ fun CreateOutOfOfficeScreen(
                                         .clickable { showEndDatePicker = true }
                                 )
                             }
+
+                            if (startDate == endDate) {
+                                if (!timeNotApplicable) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        ExposedDropdownMenuBox(
+                                            expanded = expandedStartTime,
+                                            onExpandedChange = { expandedStartTime = !expandedStartTime },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            OutlinedTextField(
+                                                value = startTime,
+                                                onValueChange = {},
+                                                readOnly = true,
+                                                label = { Text("Start Time *") },
+                                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedStartTime) },
+                                                singleLine = true,
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier.menuAnchor().fillMaxWidth()
+                                            )
+                                            ExposedDropdownMenu(
+                                                expanded = expandedStartTime,
+                                                onDismissRequest = { expandedStartTime = false }
+                                            ) {
+                                                timeOptions.forEach { t ->
+                                                    DropdownMenuItem(
+                                                        text = { Text(t) },
+                                                        onClick = {
+                                                            startTime = t
+                                                            expandedStartTime = false
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        ExposedDropdownMenuBox(
+                                            expanded = expandedReturnTime,
+                                            onExpandedChange = { expandedReturnTime = !expandedReturnTime },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            OutlinedTextField(
+                                                value = expectedReturnTime,
+                                                onValueChange = {},
+                                                readOnly = true,
+                                                label = { Text("Return Time *") },
+                                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedReturnTime) },
+                                                singleLine = true,
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier.menuAnchor().fillMaxWidth()
+                                            )
+                                            ExposedDropdownMenu(
+                                                expanded = expandedReturnTime,
+                                                onDismissRequest = { expandedReturnTime = false }
+                                            ) {
+                                                timeOptions.forEach { t ->
+                                                    DropdownMenuItem(
+                                                        text = { Text(t) },
+                                                        onClick = {
+                                                            expectedReturnTime = t
+                                                            expandedReturnTime = false
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    androidx.compose.material3.Checkbox(
+                                        checked = timeNotApplicable,
+                                        onCheckedChange = { timeNotApplicable = it },
+                                        colors = androidx.compose.material3.CheckboxDefaults.colors(checkedColor = NavyPrimary)
+                                    )
+                                    Text("Time is not applicable", style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
                         }
                     }
 
                     if (!isStep1Valid) {
                         Text(
-                            text = "* Please select Unit Head/Supervisor and fill Destination, Host Institution & Dates to continue.",
+                            text = "* Please select Unit Head/Supervisor and fill Destination, Host Institution & Date to continue.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.labelSmall
                         )

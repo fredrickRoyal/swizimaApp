@@ -111,6 +111,9 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
     @Value("${app.whatsapp.meta.template-name:3p_direct_integration_test_template}")
     private String metaTemplateName;
 
+    @Value("${app.whatsapp.meta.unit-head-template-name:staff_ooo_unit_head_review}")
+    private String unitHeadTemplateName;
+
     @Value("${app.whatsapp.meta.language-code:en_US}")
     private String metaLanguageCode;
 
@@ -157,20 +160,44 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
         String htmlBody = isUnitHeadStage
                 ? buildUnitHeadReviewEmailHtml(notification)
                 : buildCreatedEmailHtml(notification);
-        byte[] pdfBytes = pdfGenerator.generateReportPdf(notification);
         String pdfFilename = buildPdfFilename(notification);
         String eventType = isUnitHeadStage ? "OUT_OF_OFFICE_UNIT_HEAD_REVIEW" : "OUT_OF_OFFICE_CREATED";
+        String refNo = notification.getReferenceNumber();
 
-        CompletableFuture.runAsync(() -> dispatchToAllSupervisors(
+        String waTemplate = isUnitHeadStage ? unitHeadTemplateName : metaTemplateName;
+        List<String> waHeaderParams = isUnitHeadStage ? List.of(safe(refNo)) : null;
+        List<String> waBodyParams = isUnitHeadStage ? buildUnitHeadTemplateBodyParams(notification) : null;
+        List<String> waButtonParams = isUnitHeadStage
+                ? List.of(notification.getId() + "/email-action?decision=accept", notification.getId() + "/reject")
+                : null;
+
+        // Dispatch Email and WhatsApp independently on separate async tasks
+        CompletableFuture.runAsync(() -> {
+            byte[] pdfBytes = pdfGenerator.generateReportPdf(notification);
+            dispatchEmailToSupervisors(
+                    recipients,
+                    subject,
+                    plainAndWhatsAppText,
+                    htmlBody,
+                    pdfBytes,
+                    pdfFilename,
+                    eventType,
+                    refNo
+            );
+        });
+        CompletableFuture.runAsync(() -> dispatchWhatsAppToSupervisors(
                 recipients,
-                subject,
                 plainAndWhatsAppText,
-                htmlBody,
-                pdfBytes,
-                pdfFilename,
+                waTemplate,
+                waHeaderParams,
+                waBodyParams,
+                waButtonParams,
                 eventType,
-                notification.getReferenceNumber()
-        ));
+                refNo
+        )).exceptionally(ex -> {
+            log.error("Async WhatsApp dispatch failed for {}: {}", refNo, ex.getMessage(), ex);
+            return null;
+        });
     }
 
     @Override
@@ -189,19 +216,22 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
 
         String plainAndWhatsAppText = buildOverallHeadFyiWhatsAppText(notification);
         String htmlBody = buildOverallHeadFyiEmailHtml(notification);
-        byte[] pdfBytes = pdfGenerator.generateReportPdf(notification);
         String pdfFilename = buildPdfFilename(notification);
+        String refNo = notification.getReferenceNumber();
 
-        CompletableFuture.runAsync(() -> dispatchToAllSupervisors(
-                overallHeads,
-                subject,
-                plainAndWhatsAppText,
-                htmlBody,
-                pdfBytes,
-                pdfFilename,
-                "OUT_OF_OFFICE_ACCEPTED_BY_UNIT_HEAD",
-                notification.getReferenceNumber()
-        ));
+        CompletableFuture.runAsync(() -> {
+            byte[] pdfBytes = pdfGenerator.generateReportPdf(notification);
+            dispatchToAllSupervisors(
+                    overallHeads,
+                    subject,
+                    plainAndWhatsAppText,
+                    htmlBody,
+                    pdfBytes,
+                    pdfFilename,
+                    "OUT_OF_OFFICE_ACCEPTED_BY_UNIT_HEAD",
+                    refNo
+            );
+        });
     }
 
     @Override
@@ -214,36 +244,66 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
             return;
         }
 
+        boolean accepted = decision == UnitHeadApprovalStatus.ACCEPTED;
+        String pdfFilename = buildPdfFilename(notification);
+        String refNo = notification.getReferenceNumber();
+
         Supervisor creatorRecipient = resolveCreatorRecipient(notification);
+        Supervisor actorRecipient = resolveDecisionActorRecipient(notification);
+
         if (creatorRecipient == null) {
-            log.info("Could not resolve email or phone for Out-of-Office creator '{}' ({})",
-                    notification.getOfficerName(), notification.getReferenceNumber());
+            log.info("Could not resolve email or phone for Out-of-Office initiator '{}' ({})",
+                    notification.getOfficerName(), refNo);
+        }
+        if (actorRecipient == null) {
+            log.info("Could not resolve email or phone for decision actor '{}' ({})",
+                    notification.getUnitHeadReviewedBy(), refNo);
+        }
+        if (creatorRecipient == null && actorRecipient == null) {
             return;
         }
 
-        boolean accepted = decision == UnitHeadApprovalStatus.ACCEPTED;
-        String subject = String.format("Out-of-Office Notification %s - %s",
-                accepted ? "Accepted" : "Rejected",
-                safe(notification.getReferenceNumber()));
+        String creatorSubject = creatorRecipient != null
+                ? String.format("Out-of-Office Notification %s - %s", accepted ? "Accepted" : "Rejected", safe(refNo))
+                : null;
+        String creatorText = creatorRecipient != null ? buildOfficerDecisionWhatsAppText(notification, accepted) : null;
+        String creatorHtml = creatorRecipient != null ? buildOfficerDecisionEmailHtml(notification, accepted) : null;
+        String creatorEventType = accepted ? "OUT_OF_OFFICE_CREATOR_NOTIFIED_ACCEPTED" : "OUT_OF_OFFICE_CREATOR_NOTIFIED_REJECTED";
 
-        String plainAndWhatsAppText = buildOfficerDecisionWhatsAppText(notification, accepted);
-        String htmlBody = buildOfficerDecisionEmailHtml(notification, accepted);
-        byte[] pdfBytes = pdfGenerator.generateReportPdf(notification);
-        String pdfFilename = buildPdfFilename(notification);
-        String eventType = accepted
-                ? "OUT_OF_OFFICE_CREATOR_NOTIFIED_ACCEPTED"
-                : "OUT_OF_OFFICE_CREATOR_NOTIFIED_REJECTED";
+        String actorSubject = actorRecipient != null
+                ? String.format("Confirmation: Out-of-Office Notification %s - %s", accepted ? "Accepted" : "Rejected", safe(refNo))
+                : null;
+        String actorText = actorRecipient != null ? buildActorDecisionWhatsAppText(notification, accepted) : null;
+        String actorHtml = actorRecipient != null ? buildActorDecisionEmailHtml(notification, accepted) : null;
+        String actorEventType = accepted ? "OUT_OF_OFFICE_ACTOR_CONFIRMED_ACCEPTED" : "OUT_OF_OFFICE_ACTOR_CONFIRMED_REJECTED";
 
-        CompletableFuture.runAsync(() -> dispatchToAllSupervisors(
-                List.of(creatorRecipient),
-                subject,
-                plainAndWhatsAppText,
-                htmlBody,
-                pdfBytes,
-                pdfFilename,
-                eventType,
-                notification.getReferenceNumber()
-        ));
+        CompletableFuture.runAsync(() -> {
+            byte[] pdfBytes = pdfGenerator.generateReportPdf(notification);
+            if (creatorRecipient != null) {
+                dispatchToAllSupervisors(
+                        List.of(creatorRecipient),
+                        creatorSubject,
+                        creatorText,
+                        creatorHtml,
+                        pdfBytes,
+                        pdfFilename,
+                        creatorEventType,
+                        refNo
+                );
+            }
+            if (actorRecipient != null) {
+                dispatchToAllSupervisors(
+                        List.of(actorRecipient),
+                        actorSubject,
+                        actorText,
+                        actorHtml,
+                        pdfBytes,
+                        pdfFilename,
+                        actorEventType,
+                        refNo
+                );
+            }
+        });
     }
 
     @Override
@@ -255,6 +315,10 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
         Supervisor selectedUnitHead = resolveSelectedUnitHeadRecipient(notification);
         if (selectedUnitHead != null) {
             recipients.add(selectedUnitHead);
+        }
+        Supervisor decisionActor = resolveDecisionActorRecipient(notification);
+        if (decisionActor != null) {
+            recipients.add(decisionActor);
         }
         recipients.addAll(getActiveSupervisorsByCategory("OVERALL_HEAD"));
         if (recipients.isEmpty()) {
@@ -271,32 +335,86 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
 
         String plainAndWhatsAppText = buildReportBackWhatsAppText(notification, reportBack);
         String htmlBody = buildReportBackEmailHtml(notification, reportBack);
-        byte[] pdfBytes = pdfGenerator.generateReportPdf(notification);
         String pdfFilename = buildPdfFilename(notification);
+        String refNo = notification.getReferenceNumber();
 
-        CompletableFuture.runAsync(() -> dispatchToAllSupervisors(
-                recipients,
-                subject,
-                plainAndWhatsAppText,
-                htmlBody,
-                pdfBytes,
-                pdfFilename,
-                "REPORT_BACK_SUBMITTED",
-                notification.getReferenceNumber()
-        ));
+        CompletableFuture.runAsync(() -> {
+            byte[] pdfBytes = pdfGenerator.generateReportPdf(notification);
+            dispatchToAllSupervisors(
+                    recipients,
+                    subject,
+                    plainAndWhatsAppText,
+                    htmlBody,
+                    pdfBytes,
+                    pdfFilename,
+                    "REPORT_BACK_SUBMITTED",
+                    refNo
+            );
+        });
     }
 
     private Supervisor resolveSelectedUnitHeadRecipient(OutOfOfficeNotification n) {
+        String name = n.getUnitHeadName();
+        String email = n.getUnitHeadEmail();
+        String phone = n.getUnitHeadPhone();
         Supervisor dbSup = null;
+
         if (n.getUnitHeadSupervisorId() != null) {
             dbSup = supervisorRepository
                     .findByIdAndRecordStatusNot(n.getUnitHeadSupervisorId(), RecordStatus.DELETED)
                     .filter(s -> !"INACTIVE".equalsIgnoreCase(s.getStatus()))
                     .orElse(null);
+            if (dbSup != null) {
+                name = firstNonBlank(name, dbSup.getName());
+                email = firstNonBlank(email, dbSup.getEmail());
+                phone = firstNonBlank(phone, dbSup.getPhone());
+            } else {
+                UserAccount dbUser = userAccountRepository
+                        .findByIdAndRecordStatusNot(n.getUnitHeadSupervisorId(), RecordStatus.DELETED)
+                        .filter(u -> !"SUSPENDED".equalsIgnoreCase(u.getStatus()))
+                        .orElse(null);
+                if (dbUser != null) {
+                    name = firstNonBlank(name, dbUser.getFullName());
+                    email = firstNonBlank(email, dbUser.getEmail());
+                    phone = firstNonBlank(phone, dbUser.getPhone());
+                }
+            }
         }
-        String name = firstNonBlank(n.getUnitHeadName(), dbSup != null ? dbSup.getName() : null);
-        String email = firstNonBlank(n.getUnitHeadEmail(), dbSup != null ? dbSup.getEmail() : null);
-        String phone = firstNonBlank(n.getUnitHeadPhone(), dbSup != null ? dbSup.getPhone() : null);
+
+        if ((email == null || email.isBlank() || phone == null || phone.isBlank())
+                && n.getSupervisorConfirmations() != null) {
+            for (var sc : n.getSupervisorConfirmations()) {
+                if ("UNIT_HEAD".equalsIgnoreCase(sc.getSupervisorCategory())) {
+                    name = firstNonBlank(name, sc.getSupervisorName());
+                    email = firstNonBlank(email, sc.getSupervisorEmail());
+                    phone = firstNonBlank(phone, sc.getSupervisorPhone());
+                    if (email != null && !email.isBlank() && phone != null && !phone.isBlank()) break;
+                }
+            }
+        }
+
+        if ((email == null || email.isBlank() || phone == null || phone.isBlank())
+                && name != null && !name.isBlank()) {
+            String targetName = name.trim();
+            for (Supervisor s : getActiveSupervisors()) {
+                if (s.getName() != null && targetName.equalsIgnoreCase(s.getName().trim())) {
+                    email = firstNonBlank(email, s.getEmail());
+                    phone = firstNonBlank(phone, s.getPhone());
+                    break;
+                }
+            }
+            if (email == null || email.isBlank() || phone == null || phone.isBlank()) {
+                for (UserAccount u : userAccountRepository.findAllByRecordStatusNotOrderByCreatedAtDesc(RecordStatus.DELETED)) {
+                    if (!"SUSPENDED".equalsIgnoreCase(u.getStatus())
+                            && u.getFullName() != null
+                            && targetName.equalsIgnoreCase(u.getFullName().trim())) {
+                        email = firstNonBlank(email, u.getEmail());
+                        phone = firstNonBlank(phone, u.getPhone());
+                        break;
+                    }
+                }
+            }
+        }
 
         if ((email == null || email.isBlank()) && (phone == null || phone.isBlank())) {
             return null;
@@ -390,6 +508,57 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 .build();
     }
 
+    private Supervisor resolveDecisionActorRecipient(OutOfOfficeNotification n) {
+        String reviewerName = firstNonBlank(n.getUnitHeadReviewedBy(), n.getUnitHeadName());
+        String email = firstNonBlank(null, n.getUnitHeadEmail());
+        String phone = firstNonBlank(null, n.getUnitHeadPhone());
+
+        if (n.getUnitHeadSupervisorId() != null && (email == null || phone == null)) {
+            Supervisor dbSup = supervisorRepository
+                    .findByIdAndRecordStatusNot(n.getUnitHeadSupervisorId(), RecordStatus.DELETED)
+                    .orElse(null);
+            if (dbSup != null) {
+                email = firstNonBlank(email, dbSup.getEmail());
+                phone = firstNonBlank(phone, dbSup.getPhone());
+                reviewerName = firstNonBlank(reviewerName, dbSup.getName());
+            } else {
+                UserAccount dbUser = userAccountRepository
+                        .findByIdAndRecordStatusNot(n.getUnitHeadSupervisorId(), RecordStatus.DELETED)
+                        .orElse(null);
+                if (dbUser != null) {
+                    email = firstNonBlank(email, dbUser.getEmail());
+                    phone = firstNonBlank(phone, dbUser.getPhone());
+                    reviewerName = firstNonBlank(reviewerName, dbUser.getFullName());
+                }
+            }
+        }
+
+        if (reviewerName != null && !reviewerName.isBlank() && (email == null || phone == null)) {
+            List<UserAccount> users = userAccountRepository
+                    .findAllByRecordStatusNotOrderByCreatedAtDesc(RecordStatus.DELETED);
+            for (UserAccount u : users) {
+                if ((u.getFullName() != null && reviewerName.equalsIgnoreCase(u.getFullName().trim()))
+                        || (u.getEmail() != null && reviewerName.equalsIgnoreCase(u.getEmail().trim()))) {
+                    email = firstNonBlank(email, u.getEmail());
+                    phone = firstNonBlank(phone, u.getPhone());
+                    break;
+                }
+            }
+        }
+
+        if ((email == null || email.isBlank()) && (phone == null || phone.isBlank())) {
+            return null;
+        }
+
+        return Supervisor.builder()
+                .id(n.getUnitHeadSupervisorId())
+                .name(reviewerName != null ? reviewerName : "Unit Head")
+                .email(email)
+                .phone(phone)
+                .status("ACTIVE")
+                .build();
+    }
+
     private static String digitsOnly(String raw) {
         if (raw == null || raw.isBlank()) return "";
         String d = raw.replaceAll("\\D+", "");
@@ -471,23 +640,54 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
         log.info("Dispatching {} notifications for {} to {} active supervisor(s) via Email (with PDF '{}') & WhatsApp",
                 eventType, referenceNumber, supervisors.size(), pdfFilename);
 
+        CompletableFuture<Void> emailFuture = CompletableFuture.runAsync(() ->
+                dispatchEmailToSupervisors(
+                        supervisors,
+                        emailSubject,
+                        plainAndWhatsAppText,
+                        emailHtml,
+                        pdfAttachmentBytes,
+                        pdfFilename,
+                        eventType,
+                        referenceNumber
+                )
+        );
+        CompletableFuture<Void> whatsAppFuture = CompletableFuture.runAsync(() ->
+                dispatchWhatsAppToSupervisors(
+                        supervisors,
+                        plainAndWhatsAppText,
+                        metaTemplateName,
+                        null,
+                        null,
+                        null,
+                        eventType,
+                        referenceNumber
+                )
+        );
+        CompletableFuture.allOf(emailFuture, whatsAppFuture).join();
+    }
+
+    private void dispatchEmailToSupervisors(List<Supervisor> supervisors,
+                                            String emailSubject,
+                                            String plainAndWhatsAppText,
+                                            String emailHtml,
+                                            byte[] pdfAttachmentBytes,
+                                            String pdfFilename,
+                                            String eventType,
+                                            String referenceNumber) {
         savePdfToLocalOutbox(pdfAttachmentBytes, pdfFilename);
-
-        boolean emailChannelActive = channelConfigService.isSupervisorChannelActive("EMAIL");
-        boolean whatsAppChannelActive = channelConfigService.isSupervisorChannelActive("WHATSAPP");
-
+        if (!channelConfigService.isSupervisorChannelActive("EMAIL")) {
+            return;
+        }
         Set<String> sentEmails = new HashSet<>();
-        Set<String> sentPhones = new HashSet<>();
-
         for (Supervisor sup : supervisors) {
+            if (sup.getEmail() == null || sup.getEmail().isBlank()) continue;
             String supLabel = sup.getName() != null && !sup.getName().isBlank()
                     ? sup.getName()
-                    : (sup.getEmail() != null && !sup.getEmail().isBlank() ? sup.getEmail() : sup.getPhone());
-
-            // 1. Send Email with attached View-Report PDF if EMAIL channel is active and supervisor has an email address
-            if (emailChannelActive && sup.getEmail() != null && !sup.getEmail().isBlank()) {
-                String normEmail = sup.getEmail().trim().toLowerCase(Locale.ROOT);
-                if (sentEmails.add(normEmail)) {
+                    : sup.getEmail();
+            String normEmail = sup.getEmail().trim().toLowerCase(Locale.ROOT);
+            if (sentEmails.add(normEmail)) {
+                try {
                     sendEmailToSupervisor(
                             sup.getEmail().trim(),
                             supLabel,
@@ -497,17 +697,79 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                             pdfAttachmentBytes,
                             pdfFilename
                     );
-                }
-            }
-
-            // 2. Send WhatsApp message if WHATSAPP channel is active and supervisor has a phone number
-            if (whatsAppChannelActive && sup.getPhone() != null && !sup.getPhone().isBlank()) {
-                String normPhone = normalizeWhatsAppDigits(sup.getPhone());
-                if (!normPhone.isEmpty() && sentPhones.add(normPhone)) {
-                    sendWhatsAppToSupervisor(sup.getPhone().trim(), supLabel, plainAndWhatsAppText);
+                } catch (Exception ex) {
+                    log.warn("Email dispatch failed for {} ({}): {}", normEmail, referenceNumber, ex.getMessage());
                 }
             }
         }
+    }
+
+    private void dispatchWhatsAppToSupervisors(List<Supervisor> supervisors,
+                                               String plainAndWhatsAppText,
+                                               String templateName,
+                                               List<String> headerParams,
+                                               List<String> bodyParams,
+                                               List<String> buttonParams,
+                                               String eventType,
+                                               String referenceNumber) {
+        if (!channelConfigService.isSupervisorChannelActive("WHATSAPP")) {
+            log.info("Skipping WhatsApp dispatch for {} ({}) — WHATSAPP supervisor channel is disabled",
+                    referenceNumber, eventType);
+            return;
+        }
+        log.info("Starting WhatsApp dispatch for {} ({}) to {} candidate recipient(s)",
+                referenceNumber, eventType, supervisors.size());
+        Set<String> sentPhones = new HashSet<>();
+        for (Supervisor sup : supervisors) {
+            String supLabel = sup.getName() != null && !sup.getName().isBlank()
+                    ? sup.getName()
+                    : (sup.getEmail() != null && !sup.getEmail().isBlank() ? sup.getEmail() : "Supervisor");
+            if (sup.getPhone() == null || sup.getPhone().isBlank()) {
+                log.warn("Skipping WhatsApp notification for {} ({}) — no phone number configured",
+                        supLabel, referenceNumber);
+                continue;
+            }
+            String normPhone = normalizeWhatsAppDigits(sup.getPhone());
+            if (!normPhone.isEmpty() && sentPhones.add(normPhone)) {
+                try {
+                    Map<String, Object> outcome = sendWhatsAppToSupervisor(
+                            sup.getPhone().trim(),
+                            supLabel,
+                            plainAndWhatsAppText,
+                            templateName,
+                            headerParams,
+                            bodyParams,
+                            buttonParams
+                    );
+                    if (!Boolean.TRUE.equals(outcome.get("delivered"))) {
+                        log.warn("WhatsApp notification not delivered to {} ({} / {}): {}",
+                                supLabel, normPhone, referenceNumber, outcome.get("detail"));
+                    }
+                } catch (Exception ex) {
+                    log.warn("WhatsApp dispatch failed for {} ({}): {}", normPhone, referenceNumber, ex.getMessage());
+                }
+            }
+        }
+    }
+
+    private List<String> buildUnitHeadTemplateBodyParams(OutOfOfficeNotification n) {
+        String unitHead = n.getUnitHeadName() != null && !n.getUnitHeadName().isBlank()
+                ? n.getUnitHeadName().trim()
+                : "Unit Head";
+        return List.of(
+                safe(unitHead),
+                safe(n.getReferenceNumber()),
+                safe(n.getOfficerName()),
+                safe(n.getOfficerRole()),
+                safe(n.getDepartment()),
+                safe(n.getDutyStation()),
+                safe(n.getDestination()),
+                safe(n.getHostOrganization()),
+                formatDateWithTime(n.getStartDate(), n.getStartTime()),
+                formatDateWithTime(n.getEndDate(), n.getEndTime()),
+                safe(n.getPurpose()),
+                safe(n.getContactPhone())
+        );
     }
 
     private void savePdfToLocalOutbox(byte[] pdfBytes, String pdfFilename) {
@@ -652,6 +914,17 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
     private Map<String, Object> sendWhatsAppToSupervisor(String toPhone,
                                                          String supervisorName,
                                                          String messageText) {
+        return sendWhatsAppToSupervisor(toPhone, supervisorName, messageText, metaTemplateName, null, null, null);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> sendWhatsAppToSupervisor(String toPhone,
+                                                         String supervisorName,
+                                                         String messageText,
+                                                         String templateOverride,
+                                                         List<String> headerParams,
+                                                         List<String> bodyParams,
+                                                         List<String> buttonParams) {
         Map<String, Object> outcome = new LinkedHashMap<>();
         outcome.put("supervisor", supervisorName);
         outcome.put("rawPhone", toPhone);
@@ -665,9 +938,11 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
             return outcome;
         }
 
-        String resolvedTemplate = metaTemplateName != null && !metaTemplateName.isBlank()
+        String resolvedTemplate = templateOverride != null && !templateOverride.isBlank()
+                ? templateOverride.trim()
+                : (metaTemplateName != null && !metaTemplateName.isBlank()
                 ? metaTemplateName.trim()
-                : "hello_world";
+                : "hello_world");
         String resolvedLang = metaLanguageCode != null && !metaLanguageCode.isBlank()
                 ? metaLanguageCode.trim()
                 : "en_US";
@@ -679,6 +954,15 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
             relayPayload.put("to", recipientDigits);
             relayPayload.put("templateName", resolvedTemplate);
             relayPayload.put("languageCode", resolvedLang);
+            if (bodyParams != null && !bodyParams.isEmpty()) {
+                relayPayload.put("templateParameters", bodyParams);
+            }
+            if (headerParams != null && !headerParams.isEmpty()) {
+                relayPayload.put("headerParameters", headerParams);
+            }
+            if (buttonParams != null && !buttonParams.isEmpty()) {
+                relayPayload.put("buttonParameters", buttonParams);
+            }
             if (messageText != null && !messageText.isBlank()) {
                 relayPayload.put("message", messageText);
             }
@@ -906,12 +1190,12 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 n.getEngagementType() != null ? n.getEngagementType().name() : "FIELD_ASSIGNMENT",
                 safe(n.getDestination()),
                 safe(n.getHostOrganization()),
-                n.getStartDate(),
-                n.getEndDate(),
+                formatDateWithTime(n.getStartDate(), n.getStartTime()),
+                formatDateWithTime(n.getEndDate(), n.getEndTime()),
                 safe(n.getPurpose()),
                 safe(n.getContactPhone()),
                 String.format("%s/out-of-office/%s/email-action?decision=accept", trimSlash(portalBaseUrl), n.getId()),
-                String.format("%s/out-of-office/%s/email-action?decision=reject", trimSlash(portalBaseUrl), n.getId()),
+                String.format("%s/out-of-office/%s/reject", trimSlash(portalBaseUrl), n.getId()),
                 viewUrl
         ).trim();
     }
@@ -919,7 +1203,7 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
     private String buildUnitHeadReviewEmailHtml(OutOfOfficeNotification n) {
         String base = trimSlash(portalBaseUrl);
         String acceptUrl = String.format("%s/out-of-office/%s/email-action?decision=accept", base, n.getId());
-        String rejectUrl = String.format("%s/out-of-office/%s/email-action?decision=reject", base, n.getId());
+        String rejectUrl = String.format("%s/out-of-office/%s/reject", base, n.getId());
         String viewUrl = String.format("%s/out-of-office/%s/view-report", base, n.getId());
         String otherStaffRow = buildOtherAttendingStaffHtmlRow(n);
         return """
@@ -1004,8 +1288,8 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 esc(n.getDutyStation()),
                 esc(n.getDestination()),
                 esc(n.getHostOrganization()),
-                esc(String.valueOf(n.getStartDate())),
-                esc(String.valueOf(n.getEndDate())),
+                esc(formatDateWithTime(n.getStartDate(), n.getStartTime())),
+                esc(formatDateWithTime(n.getEndDate(), n.getEndTime())),
                 esc(n.getPurpose()),
                 esc(n.getContactPhone()),
                 esc(acceptUrl),
@@ -1046,8 +1330,8 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 n.getEngagementType() != null ? n.getEngagementType().name() : "FIELD_ASSIGNMENT",
                 safe(n.getDestination()),
                 safe(n.getHostOrganization()),
-                n.getStartDate(),
-                n.getEndDate(),
+                formatDateWithTime(n.getStartDate(), n.getStartTime()),
+                formatDateWithTime(n.getEndDate(), n.getEndTime()),
                 safe(n.getPurpose()),
                 safe(n.getContactPhone()),
                 safe(unitHeadReviewer),
@@ -1139,8 +1423,8 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 esc(n.getDutyStation()),
                 esc(n.getDestination()),
                 esc(n.getHostOrganization()),
-                esc(String.valueOf(n.getStartDate())),
-                esc(String.valueOf(n.getEndDate())),
+                esc(formatDateWithTime(n.getStartDate(), n.getStartTime())),
+                esc(formatDateWithTime(n.getEndDate(), n.getEndTime())),
                 esc(n.getPurpose()),
                 esc(unitHeadReviewer),
                 commentSuffix,
@@ -1175,8 +1459,8 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 n.getEngagementType() != null ? n.getEngagementType().name() : "FIELD_ASSIGNMENT",
                 safe(n.getDestination()),
                 safe(n.getHostOrganization()),
-                n.getStartDate(),
-                n.getEndDate(),
+                formatDateWithTime(n.getStartDate(), n.getStartTime()),
+                formatDateWithTime(n.getEndDate(), n.getEndTime()),
                 safe(n.getPurpose()),
                 safe(n.getContactPhone()),
                 viewUrl
@@ -1262,8 +1546,8 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 esc(n.getDutyStation()),
                 esc(n.getDestination()),
                 esc(n.getHostOrganization()),
-                esc(String.valueOf(n.getStartDate())),
-                esc(String.valueOf(n.getEndDate())),
+                esc(formatDateWithTime(n.getStartDate(), n.getStartTime())),
+                esc(formatDateWithTime(n.getEndDate(), n.getEndTime())),
                 esc(n.getPurpose()),
                 esc(n.getContactPhone()),
                 esc(viewUrl)
@@ -1446,8 +1730,8 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 commentLine,
                 safe(n.getDestination()),
                 safe(n.getHostOrganization()),
-                n.getStartDate(),
-                n.getEndDate(),
+                formatDateWithTime(n.getStartDate(), n.getStartTime()),
+                formatDateWithTime(n.getEndDate(), n.getEndTime()),
                 safe(n.getPurpose()),
                 viewUrl
         ).trim();
@@ -1543,11 +1827,150 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 commentRow,
                 esc(n.getDestination()),
                 esc(n.getHostOrganization()),
-                esc(String.valueOf(n.getStartDate())),
-                esc(String.valueOf(n.getEndDate())),
+                esc(formatDateWithTime(n.getStartDate(), n.getStartTime())),
+                esc(formatDateWithTime(n.getEndDate(), n.getEndTime())),
                 esc(n.getPurpose()),
                 esc(viewUrl)
         );
+    }
+
+    private String buildActorDecisionWhatsAppText(OutOfOfficeNotification n, boolean accepted) {
+        String viewUrl = String.format("%s/out-of-office/%s/view-report",
+                trimSlash(portalBaseUrl), n.getId());
+        String reviewer = firstNonBlank(n.getUnitHeadReviewedBy(), firstNonBlank(n.getUnitHeadName(), "Unit Head"));
+        String decisionLabel = accepted ? "ACCEPTED" : "REJECTED";
+        String commentLine = n.getUnitHeadComment() != null && !n.getUnitHeadComment().isBlank()
+                ? "\nYour Comment: " + n.getUnitHeadComment().trim()
+                : "";
+
+        return """
+                *Confirmation: Out-of-Office Notification %s (%s)*
+                Dear *%s*, you have *%s* the Out-of-Office Notification submitted by *%s* (%s).%s
+                Destination: *%s* (%s)
+                Scheduled Dates: %s to %s
+                Purpose: %s
+                View Notification: %s
+                """.formatted(
+                decisionLabel,
+                safe(n.getReferenceNumber()),
+                safe(reviewer),
+                accepted ? "accepted" : "rejected",
+                safe(n.getOfficerName()),
+                safe(n.getOfficerRole()),
+                commentLine,
+                safe(n.getDestination()),
+                safe(n.getHostOrganization()),
+                formatDateWithTime(n.getStartDate(), n.getStartTime()),
+                formatDateWithTime(n.getEndDate(), n.getEndTime()),
+                safe(n.getPurpose()),
+                viewUrl
+        ).trim();
+    }
+
+    private String buildActorDecisionEmailHtml(OutOfOfficeNotification n, boolean accepted) {
+        String viewUrl = String.format("%s/out-of-office/%s/view-report",
+                trimSlash(portalBaseUrl), n.getId());
+        String reviewer = firstNonBlank(n.getUnitHeadReviewedBy(), firstNonBlank(n.getUnitHeadName(), "Unit Head"));
+        String bannerBg = accepted ? "#15803d" : "#dc2626";
+        String decisionTitle = accepted ? "Accepted" : "Rejected";
+        String decisionVerb = accepted ? "accepted" : "rejected";
+        String commentRow = n.getUnitHeadComment() != null && !n.getUnitHeadComment().isBlank()
+                ? """
+                              <tr>
+                                <td style="border:1px solid #e2e8f0;background:#f8fafc;font-weight:bold;">Your Comment</td>
+                                <td style="border:1px solid #e2e8f0;">%s</td>
+                              </tr>
+                """.formatted(esc(n.getUnitHeadComment()))
+                : "";
+
+        return """
+                <!DOCTYPE html>
+                <html>
+                <body style="margin:0;padding:0;background:#f4f6f8;font-family:Arial,Helvetica,sans-serif;color:#0f172a;">
+                  <table width="100%%" cellpadding="0" cellspacing="0" style="padding:24px 0;">
+                    <tr><td align="center">
+                      <table width="600" cellpadding="0" cellspacing="0"
+                             style="background:#ffffff;border-radius:12px;border:1px solid #cbd5e1;overflow:hidden;">
+                        <tr>
+                          <td style="background:%s;color:#ffffff;padding:18px 24px;">
+                            <div style="font-size:12px;font-weight:bold;text-transform:uppercase;letter-spacing:1px;opacity:0.9;">
+                              Department of Refugees
+                            </div>
+                            <div style="font-size:18px;font-weight:bold;margin-top:4px;">
+                              Confirmation: Out-of-Office Notification %s (%s)
+                            </div>
+                          </td>
+                        </tr>
+                        <tr>
+                          <td style="padding:24px;">
+                            <p style="margin:0 0 14px;font-size:14px;color:#334155;">
+                              Dear <strong>%s</strong>, you have <strong>%s</strong> the Out-of-Office Notification submitted by <strong>%s</strong>.
+                            </p>
+                            <table width="100%%" cellpadding="8" cellspacing="0" style="border-collapse:collapse;font-size:13px;">
+                              <tr>
+                                <td style="border:1px solid #e2e8f0;background:#f8fafc;font-weight:bold;width:34%%;">Reference No.</td>
+                                <td style="border:1px solid #e2e8f0;">%s</td>
+                              </tr>
+                              <tr>
+                                <td style="border:1px solid #e2e8f0;background:#f8fafc;font-weight:bold;">Staff name</td>
+                                <td style="border:1px solid #e2e8f0;"><strong>%s</strong> (%s)</td>
+                              </tr>
+                              <tr>
+                                <td style="border:1px solid #e2e8f0;background:#f8fafc;font-weight:bold;">Decision</td>
+                                <td style="border:1px solid #e2e8f0;"><strong>%s</strong></td>
+                              </tr>
+                              %s<tr>
+                                <td style="border:1px solid #e2e8f0;background:#f8fafc;font-weight:bold;">Destination &amp; Host</td>
+                                <td style="border:1px solid #e2e8f0;"><strong>%s</strong> — %s</td>
+                              </tr>
+                              <tr>
+                                <td style="border:1px solid #e2e8f0;background:#f8fafc;font-weight:bold;">Scheduled Dates</td>
+                                <td style="border:1px solid #e2e8f0;">%s → %s</td>
+                              </tr>
+                              <tr>
+                                <td style="border:1px solid #e2e8f0;background:#f8fafc;font-weight:bold;">Purpose</td>
+                                <td style="border:1px solid #e2e8f0;">%s</td>
+                              </tr>
+                            </table>
+                            <div style="margin-top:20px;">
+                              <a href="%s" style="display:inline-block;background:#005eb8;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-size:13px;font-weight:bold;">
+                                View Notification
+                              </a>
+                            </div>
+                          </td>
+                        </tr>
+                      </table>
+                    </td></tr>
+                  </table>
+                </body>
+                </html>
+                """.formatted(
+                bannerBg,
+                esc(decisionTitle),
+                esc(n.getReferenceNumber()),
+                esc(reviewer),
+                esc(decisionVerb),
+                esc(n.getOfficerName()),
+                esc(n.getReferenceNumber()),
+                esc(n.getOfficerName()),
+                esc(n.getOfficerRole()),
+                esc(decisionTitle),
+                commentRow,
+                esc(n.getDestination()),
+                esc(n.getHostOrganization()),
+                esc(formatDateWithTime(n.getStartDate(), n.getStartTime())),
+                esc(formatDateWithTime(n.getEndDate(), n.getEndTime())),
+                esc(n.getPurpose()),
+                esc(viewUrl)
+        );
+    }
+
+    private static String formatDateWithTime(java.time.LocalDate date, java.time.LocalTime time) {
+        if (date == null) return "—";
+        if (time == null) return date + " (Time N/A)";
+        String hhmm = time.toString();
+        if (hhmm.length() > 5) hhmm = hhmm.substring(0, 5);
+        return date + " (" + hhmm + ")";
     }
 
     private static String safe(String val) {

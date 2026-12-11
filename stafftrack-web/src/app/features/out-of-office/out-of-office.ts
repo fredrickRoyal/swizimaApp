@@ -202,7 +202,7 @@ import { Pagination } from '../../shared/pagination/pagination';
                 <th>Duration &amp; Dates</th>
                 <th>Purpose</th>
                 <th>Status</th>
-                <th>Unit Head &amp; Confirmation</th>
+                <th>Confirmation status</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -234,7 +234,13 @@ import { Pagination } from '../../shared/pagination/pagination';
                   <td data-label="Duration & Dates" class="duration-cell">
                     <div class="cell-stack">
                       <span class="cell-primary">{{ store.computeDurationDays(item.startDate, item.endDate) }} day(s)</span>
-                      <small>{{ item.startDate }} → {{ item.endDate }}</small>
+                      <small>
+                        @if (item.timeNotApplicable || (!item.startTime && !item.endTime)) {
+                          {{ item.startDate }} → {{ item.endDate }} · Time N/A
+                        } @else {
+                          {{ item.startDate }}{{ item.startTime ? ' (' + item.startTime.slice(0, 5) + ')' : '' }} → {{ item.endDate }}{{ item.endTime ? ' (' + item.endTime.slice(0, 5) + ')' : '' }}
+                        }
+                      </small>
                     </div>
                   </td>
                   <td data-label="Purpose">
@@ -245,14 +251,11 @@ import { Pagination } from '../../shared/pagination/pagination';
                       {{ statusLabels[item.status] }}
                     </span>
                   </td>
-                  <td data-label="Unit Head & Confirmation">
+                  <td data-label="Confirmation status">
                     <div class="cell-stack">
-                      @if (item.unitHeadName) {
-                        <small><strong>Unit Head:</strong> {{ item.unitHeadName }}</small>
-                      }
                       @if (isPendingUnitHead(item)) {
                         <div style="display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap">
-                          <span class="badge badge-warning">Pending Unit Head</span>
+                          <span class="badge badge-warning">Pending</span>
                           @if (canReviewUnitHead(item)) {
                             <button
                               type="button"
@@ -274,46 +277,44 @@ import { Pagination } from '../../shared/pagination/pagination';
                             </button>
                           }
                         </div>
+                      } @else if (item.unitHeadApprovalStatus === 'ACCEPTED') {
+                        <span class="badge badge-success" style="width: fit-content">
+                          Accepted
+                        </span>
                       } @else if (item.unitHeadApprovalStatus === 'REJECTED') {
-                        <span class="badge" style="width: fit-content">
-                          {{ unitHeadLabels['REJECTED'] }}
+                        <span class="badge badge-danger" style="width: fit-content">
+                          Rejected
                         </span>
                       } @else {
-                        @if (item.unitHeadApprovalStatus === 'ACCEPTED') {
-                          <span class="badge badge-success" style="width: fit-content">
-                            {{ unitHeadLabels['ACCEPTED'] }}
-                          </span>
-                        }
                         <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap">
                           @if ((item.supervisorConfirmationStatus || 'NEW') === 'SEEN') {
-                            <span class="badge badge-info">Overall Seen</span>
-                            <button
-                              type="button"
-                              class="btn btn-sm"
-                              style="font-size: 0.72rem; padding: 0.15rem 0.5rem; min-height: 24px"
-                              title="Mark notification as New (unseen)"
-                              (click)="toggleSupervisorConfirmation(item)"
-                            >
-                              Mark New
-                            </button>
+                            <span class="badge badge-info">Seen</span>
+                            @if (!auth.isStaffOfficer()) {
+                              <button
+                                type="button"
+                                class="btn btn-sm"
+                                style="font-size: 0.72rem; padding: 0.15rem 0.5rem; min-height: 24px"
+                                title="Mark notification as New (unseen)"
+                                (click)="toggleSupervisorConfirmation(item)"
+                              >
+                                Mark New
+                              </button>
+                            }
                           } @else {
                             <span class="badge badge-warning">New</span>
-                            <button
-                              type="button"
-                              class="btn btn-sm btn-primary"
-                              style="font-size: 0.72rem; padding: 0.15rem 0.5rem; min-height: 24px"
-                              title="Confirm as Seen"
-                              (click)="toggleSupervisorConfirmation(item)"
-                            >
-                              Mark Seen
-                            </button>
+                            @if (!auth.isStaffOfficer()) {
+                              <button
+                                type="button"
+                                class="btn btn-sm btn-primary"
+                                style="font-size: 0.72rem; padding: 0.15rem 0.5rem; min-height: 24px"
+                                title="Confirm as Seen"
+                                (click)="toggleSupervisorConfirmation(item)"
+                              >
+                                Mark Seen
+                              </button>
+                            }
                           }
                         </div>
-                        @if ((item.supervisorConfirmationStatus || 'NEW') === 'SEEN' && item.supervisorSeenAt) {
-                          <small>
-                            {{ item.supervisorConfirmedBy || 'Supervisor' }} · {{ item.supervisorSeenAt.slice(0, 10) }}
-                          </small>
-                        }
                       }
                     </div>
                   </td>
@@ -474,6 +475,7 @@ export class OutOfOffice {
   }
 
   protected toggleSupervisorConfirmation(item: OutOfOfficeNotification): void {
+    if (this.auth.isStaffOfficer()) return;
     const current: SupervisorConfirmationStatus = item.supervisorConfirmationStatus || 'NEW';
     const next: SupervisorConfirmationStatus = current === 'SEEN' ? 'NEW' : 'SEEN';
     const confirmedBy = this.auth.session()?.fullName || 'Supervisor';
@@ -481,6 +483,7 @@ export class OutOfOffice {
   }
 
   protected markReadOnView(item: OutOfOfficeNotification): void {
+    if (this.auth.isStaffOfficer()) return;
     if ((item.supervisorConfirmationStatus || 'NEW') === 'NEW') {
       const confirmedBy = this.auth.session()?.fullName || 'Supervisor';
       this.store.markNotificationAsRead(item.id, confirmedBy, true);

@@ -293,12 +293,19 @@ public class OutOfOfficePdfGenerator {
                 "Host / Organizer", safe(item.getHostOrganization()), false);
 
         long days = computeDurationDays(item.getStartDate(), item.getEndDate());
-        String returnText = (item.getEndDate() != null ? item.getEndDate().toString() : "—")
+        boolean noTime = Boolean.TRUE.equals(item.getTimeNotApplicable())
+                || (item.getStartTime() == null && item.getEndTime() == null);
+        String startText = noTime
+                ? (item.getStartDate() != null ? item.getStartDate() + " · Time N/A" : "—")
+                : formatDateAndTime(item.getStartDate(), item.getStartTime());
+        String returnText = (noTime
+                ? (item.getEndDate() != null ? item.getEndDate() + " · Time N/A" : "—")
+                : formatDateAndTime(item.getEndDate(), item.getEndTime()))
                 + " (" + days + " day(s))";
 
         addKeyValRow(table,
-                "Planned Start Date", item.getStartDate() != null ? item.getStartDate().toString() : "—", false,
-                "Planned Return Date", returnText, false);
+                "Planned Start", startText, false,
+                "Planned Return", returnText, false);
 
         String loggedDate = item.getCreatedAt() != null
                 ? item.getCreatedAt().toLocalDate().toString()
@@ -603,6 +610,14 @@ public class OutOfOfficePdfGenerator {
         if (start == null || end == null) return 1L;
         long diff = ChronoUnit.DAYS.between(start, end) + 1;
         return Math.max(1L, diff);
+    }
+
+    private static String formatDateAndTime(LocalDate date, java.time.LocalTime time) {
+        if (date == null) return "—";
+        if (time == null) return date.toString();
+        String hhmm = time.toString();
+        if (hhmm.length() > 5) hhmm = hhmm.substring(0, 5);
+        return date + " · " + hhmm;
     }
 
     private static String formatEngagementType(EngagementType type) {

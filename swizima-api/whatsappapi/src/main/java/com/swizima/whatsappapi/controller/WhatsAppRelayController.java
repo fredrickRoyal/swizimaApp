@@ -105,10 +105,38 @@ public class WhatsAppRelayController {
         ));
     }
 
+    @GetMapping("/quick-test")
+    @Operation(summary = "Quick GET test link to send the staff_ooo_unit_head_review WhatsApp template with sample parameters")
+    public ResponseEntity<WhatsAppSendResponse> quickTestGet(
+            @RequestParam(name = "to", required = false) String to,
+            @RequestParam(name = "templateName", required = false) String templateName,
+            @RequestParam(name = "languageCode", required = false) String languageCode) {
+        return ResponseEntity.ok(relayService.sendQuickUnitHeadTemplateTest(to, templateName, languageCode));
+    }
+
     @PostMapping("/send")
     @Operation(summary = "Send a WhatsApp template and/or text message via Meta Cloud API")
     public ResponseEntity<WhatsAppSendResponse> send(@Valid @RequestBody WhatsAppSendRequest request) {
         return ResponseEntity.ok(relayService.send(request));
+    }
+
+    public record WhatsAppPlainTextRequest(
+            @jakarta.validation.constraints.NotBlank(message = "Recipient phone number (to) is required")
+            String to,
+            @jakarta.validation.constraints.NotBlank(message = "message is required")
+            String message,
+            Boolean previewUrl
+    ) {
+    }
+
+    @PostMapping("/send-text")
+    @Operation(summary = "Send a plain text WhatsApp message (no template) via Meta Cloud API")
+    public ResponseEntity<WhatsAppSendResponse> sendPlainText(@Valid @RequestBody WhatsAppPlainTextRequest request) {
+        return ResponseEntity.ok(relayService.sendPlainText(
+                request.to(),
+                request.message(),
+                Boolean.TRUE.equals(request.previewUrl())
+        ));
     }
 
     @PostMapping("/send-otp")

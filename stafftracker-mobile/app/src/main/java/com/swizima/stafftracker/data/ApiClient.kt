@@ -17,7 +17,9 @@ data class SupervisorInfo(
     val name: String,
     val email: String? = null,
     val phone: String? = null,
-    val department: String? = null
+    val department: String? = null,
+    val category: String? = null,
+    val status: String? = null
 )
 
 data class StaffMemberInfo(
@@ -85,8 +87,8 @@ object ApiClient {
                 val url = URL(fullUrl)
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = method
-                    connectTimeout = 8000
-                    readTimeout = 8000
+                    connectTimeout = 30000
+                    readTimeout = 60000
                     setRequestProperty("Content-Type", "application/json")
                     setRequestProperty("Accept", "application/json")
                     if (bodyJson != null && (method == "POST" || method == "PUT")) {
@@ -232,7 +234,9 @@ object ApiClient {
                         name = obj.optString("name", ""),
                         email = if (obj.has("email") && !obj.isNull("email")) obj.getString("email") else null,
                         phone = if (obj.has("phone") && !obj.isNull("phone")) obj.getString("phone") else null,
-                        department = if (obj.has("department") && !obj.isNull("department")) obj.getString("department") else null
+                        department = if (obj.has("department") && !obj.isNull("department")) obj.getString("department") else null,
+                        category = obj.optString("category", "OVERALL_HEAD"),
+                        status = obj.optString("status", "ACTIVE")
                     )
                 )
             }
@@ -449,6 +453,8 @@ object ApiClient {
                         hostOrganization = obj.optString("hostOrganization", ""),
                         startDate = obj.optString("startDate", ""),
                         endDate = obj.optString("endDate", ""),
+                        startTime = if (obj.has("startTime") && !obj.isNull("startTime")) obj.getString("startTime") else null,
+                        endTime = if (obj.has("endTime") && !obj.isNull("endTime")) obj.getString("endTime") else null,
                         purpose = obj.optString("purpose", ""),
                         purposeList = purposeList,
                         attendingWithOthers = obj.optBoolean("attendingWithOthers", false),
@@ -584,6 +590,8 @@ object ApiClient {
                 hostOrganization = obj.optString("hostOrganization", ""),
                 startDate = obj.optString("startDate", ""),
                 endDate = obj.optString("endDate", ""),
+                startTime = if (obj.has("startTime") && !obj.isNull("startTime")) obj.getString("startTime") else null,
+                endTime = if (obj.has("endTime") && !obj.isNull("endTime")) obj.getString("endTime") else null,
                 purpose = obj.optString("purpose", ""),
                 purposeList = purposeList,
                 attendingWithOthers = obj.optBoolean("attendingWithOthers", false),
@@ -637,8 +645,8 @@ object ApiClient {
                 val url = URL(fullUrl)
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
-                    connectTimeout = 15000
-                    readTimeout = 15000
+                    connectTimeout = 30000
+                    readTimeout = 60000
                     doOutput = true
                     setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
                 }
@@ -707,6 +715,9 @@ object ApiClient {
                 put("hostOrganization", dto.hostOrganization)
                 put("startDate", dto.startDate)
                 put("endDate", dto.endDate)
+                if (!dto.startTime.isNullOrBlank()) put("startTime", dto.startTime)
+                if (!dto.endTime.isNullOrBlank()) put("endTime", dto.endTime)
+                put("timeNotApplicable", dto.timeNotApplicable)
                 put("purpose", dto.purpose)
                 put("purposeList", purpArray)
                 put("attendingWithOthers", dto.attendingWithOthers)

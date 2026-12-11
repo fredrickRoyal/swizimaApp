@@ -16,6 +16,7 @@ import {
   OutOfOfficeApiDto,
   StaffTrackApiService,
   extractApiErrorMessage,
+  sanitizeOutOfOfficeId,
 } from '../../../core/services/stafftrack-api.service';
 
 type DecisionParam = 'accept' | 'reject' | null;
@@ -125,7 +126,13 @@ type DecisionParam = 'accept' | 'reject' | null;
                 </tr>
                 <tr>
                   <th scope="row">Scheduled Dates</th>
-                  <td>{{ item.startDate }} → {{ item.endDate }}</td>
+                  <td>
+                    @if (item.timeNotApplicable || (!item.startTime && !item.endTime)) {
+                      {{ item.startDate }} → {{ item.endDate }} (Time not applicable)
+                    } @else {
+                      {{ item.startDate }}{{ item.startTime ? ' (' + item.startTime.slice(0, 5) + ')' : '' }} → {{ item.endDate }}{{ item.endTime ? ' (' + item.endTime.slice(0, 5) + ')' : '' }}
+                    }
+                  </td>
                 </tr>
                 <tr>
                   <th scope="row">Purpose</th>
@@ -155,14 +162,29 @@ type DecisionParam = 'accept' | 'reject' | null;
             @if (!isDecisionFinalized()) {
               <form class="decision-form" (ngSubmit)="$event.preventDefault()">
                 <div class="field-group">
-                  <label for="reviewer-note">Supervisor / Unit Head Comment (optional)</label>
+                  <label for="reviewer-note">
+                    {{
+                      activeDecision() === 'reject'
+                        ? 'Reason / Comment for Rejection *'
+                        : 'Supervisor / Unit Head Comment (optional)'
+                    }}
+                  </label>
                   <textarea
                     id="reviewer-note"
                     name="comment"
-                    rows="2"
+                    rows="3"
                     [(ngModel)]="commentText"
-                    placeholder="Add an optional note or reason…"
+                    [required]="activeDecision() === 'reject'"
+                    [attr.aria-invalid]="commentError() ? 'true' : null"
+                    [placeholder]="
+                      activeDecision() === 'reject'
+                        ? 'Enter the reason or comment for rejecting this Out-of-Office Notification…'
+                        : 'Add an optional note or reason…'
+                    "
                   ></textarea>
+                  @if (commentError()) {
+                    <p class="field-error" role="alert">{{ commentError() }}</p>
+                  }
                 </div>
 
                 <div class="button-row">
@@ -180,7 +202,7 @@ type DecisionParam = 'accept' | 'reject' | null;
                     [disabled]="submitting()"
                     (click)="executeDecision('reject')"
                   >
-                    &#10005; Reject Notification
+                    &#10005; {{ activeDecision() === 'reject' ? 'Confirm Reject' : 'Reject Notification' }}
                   </button>
                   <a
                     class="btn btn-outline"
@@ -394,6 +416,13 @@ type DecisionParam = 'accept' | 'reject' | null;
         box-sizing: border-box;
       }
 
+      .field-error {
+        margin: 0.25rem 0 0;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        color: #b91c1c;
+      }
+
       .button-row {
         display: flex;
         flex-wrap: wrap;
@@ -479,6 +508,7 @@ export class OutOfOfficeEmailAction implements OnInit {
   readonly loading = signal<boolean>(true);
   readonly submitting = signal<boolean>(false);
   readonly errorMessage = signal<string>('');
+  readonly commentError = signal<string>('');
   readonly activeDecision = signal<DecisionParam>(null);
   readonly alreadyFinalized = signal<boolean>(false);
   readonly notification = signal<OutOfOfficeApiDto | null>(null);
@@ -515,6 +545,14 @@ export class OutOfOfficeEmailAction implements OnInit {
           : 'The Out-of-Office Notification status has been updated to Rejected (Cancelled).',
       };
     }
+    if (this.activeDecision() === 'reject') {
+      return {
+        tone: 'pending' as const,
+        heading: `Reject Out-of-Office Notification (${item.referenceNumber})`,
+        detail:
+          'Please enter your reason or comment below, then click Confirm Reject to update the notification status.',
+      };
+    }
     return {
       tone: 'pending' as const,
       heading: `Review Out-of-Office Notification (${item.referenceNumber})`,
@@ -527,12 +565,17 @@ export class OutOfOfficeEmailAction implements OnInit {
       return;
     }
 
-    const id = this.route.snapshot.paramMap.get('id')?.trim() ?? '';
+    const id = sanitizeOutOfOfficeId(this.route.snapshot.paramMap.get('id'));
+    const isRejectRoute = this.route.snapshot.routeConfig?.path?.endsWith('/reject') ?? false;
     const rawDecision = (this.route.snapshot.queryParamMap.get('decision') ?? '')
       .trim()
       .toLowerCase();
     const decision: DecisionParam =
-      rawDecision === 'accept' ? 'accept' : rawDecision === 'reject' ? 'reject' : null;
+      isRejectRoute || rawDecision === 'reject'
+        ? 'reject'
+        : rawDecision === 'accept'
+          ? 'accept'
+          : null;
 
     this.activeDecision.set(decision);
 
@@ -562,8 +605,8 @@ export class OutOfOfficeEmailAction implements OnInit {
         return;
       }
 
-      if (decision === 'accept' || decision === 'reject') {
-        await this.executeDecision(decision, true);
+      if (decision === 'accept') {
+        await this.executeDecision('accept', true);
       } else {
         this.notification.set(existing);
         this.commentText = existing.unitHeadComment ?? '';
@@ -579,8 +622,15 @@ export class OutOfOfficeEmailAction implements OnInit {
   async executeDecision(decision: 'accept' | 'reject', initialLoad = false): Promise<void> {
     if (this.isDecisionFinalized()) return;
     const id =
-      this.notification()?.id ?? this.route.snapshot.paramMap.get('id')?.trim() ?? '';
+      this.notification()?.id ?? sanitizeOutOfOfficeId(this.route.snapshot.paramMap.get('id'));
     if (!id) return;
+
+    this.commentError.set('');
+    if (decision === 'reject' && !this.commentText.trim()) {
+      this.activeDecision.set('reject');
+      this.commentError.set('Please enter a reason or comment for rejecting this notification.');
+      return;
+    }
 
     this.activeDecision.set(decision);
     if (initialLoad) {

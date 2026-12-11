@@ -9,6 +9,7 @@ import com.swizima.stafftrackapi.entity.enums.UnitHeadApprovalStatus;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -26,6 +27,9 @@ public record OutOfOfficeNotificationResponse(
         String hostOrganization,
         LocalDate startDate,
         LocalDate endDate,
+        LocalTime startTime,
+        LocalTime endTime,
+        boolean timeNotApplicable,
         String purpose,
         List<String> purposeList,
         boolean attendingWithOthers,
@@ -76,6 +80,10 @@ public record OutOfOfficeNotificationResponse(
                 n.getHostOrganization(),
                 n.getStartDate(),
                 n.getEndDate(),
+                n.getStartTime(),
+                n.getEndTime(),
+                Boolean.TRUE.equals(n.getTimeNotApplicable())
+                        || (n.getStartTime() == null && n.getEndTime() == null),
                 n.getPurpose(),
                 n.getPurposeList() != null ? List.copyOf(n.getPurposeList()) : List.of(),
                 n.isAttendingWithOthers(),

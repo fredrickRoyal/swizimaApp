@@ -82,8 +82,55 @@ public class MetaWhatsAppRelayService {
                 lang,
                 null,
                 null,
+                null,
+                null,
                 false
         ));
+    }
+
+    public WhatsAppSendResponse sendQuickUnitHeadTemplateTest(String to,
+                                                              String templateName,
+                                                              String languageCode) {
+        String rawTo = isNotBlank(to) ? to.trim() : properties.defaultTestRecipient();
+        if (!isNotBlank(rawTo)) {
+            throw new IllegalArgumentException("Test recipient phone number (to) is required");
+        }
+        String digits = normalizeDigits(rawTo);
+        if (digits.isEmpty()) {
+            throw new IllegalArgumentException("Test recipient phone number (to) is invalid: '" + rawTo + "'");
+        }
+
+        String resolvedTemplate = isNotBlank(templateName)
+                ? templateName.trim()
+                : "staff_ooo_unit_head_review";
+        String resolvedLang = isNotBlank(languageCode)
+                ? languageCode.trim()
+                : properties.meta().defaultLanguageCode();
+
+        return sendTemplate(
+                digits,
+                resolvedTemplate,
+                resolvedLang,
+                List.of(
+                        "Galiwango Fahad",
+                        "OOO-TEST",
+                        "Tamale Mark",
+                        "Ass. M&E Officer",
+                        "Department of Refugees",
+                        "DOR-Kampala",
+                        "UNHCR office Kololo",
+                        "UNHCR",
+                        "2026-12-06 (09:00)",
+                        "2026-12-06 (12:00)",
+                        "Quick WhatsApp template verification test",
+                        "+" + digits
+                ),
+                List.of("OOO-TEST"),
+                List.of(
+                        "00000000-0000-0000-0000-000000000000/email-action?decision=accept",
+                        "00000000-0000-0000-0000-000000000000/reject"
+                )
+        );
     }
 
     public WhatsAppSendResponse send(WhatsAppSendRequest request) {
@@ -108,7 +155,9 @@ public class MetaWhatsAppRelayService {
                     digits,
                     request.templateName().trim(),
                     request.languageCode(),
-                    params
+                    params,
+                    request.headerParameters(),
+                    request.buttonParameters()
             );
             // If caller also supplied detailed notification text (e.g. Out-of-Office / Report-Back summary or OTP),
             // attempt sending the text message right after the template (delivers whenever 24h customer window is open).
@@ -124,6 +173,17 @@ public class MetaWhatsAppRelayService {
         }
 
         return sendText(digits, request.message().trim(), Boolean.TRUE.equals(request.previewUrl()), true);
+    }
+
+    public WhatsAppSendResponse sendPlainText(String to, String message, boolean previewUrl) {
+        String digits = normalizeDigits(to);
+        if (digits.isEmpty()) {
+            throw new IllegalArgumentException("Recipient phone number (to) is invalid: '" + to + "'");
+        }
+        if (!isNotBlank(message)) {
+            throw new IllegalArgumentException("Plain text message is required.");
+        }
+        return sendText(digits, message.trim(), previewUrl, true);
     }
 
     public WhatsAppSendResponse sendOtp(WhatsAppOtpRequest request) {
@@ -180,6 +240,8 @@ public class MetaWhatsAppRelayService {
                         request.languageCode(),
                         request.templateParameters(),
                         null,
+                        null,
+                        null,
                         request.previewUrl()
                 ));
                 if (res.delivered()) {
@@ -211,6 +273,15 @@ public class MetaWhatsAppRelayService {
                                               String templateName,
                                               String languageCode,
                                               List<String> parameters) {
+        return sendTemplate(digits, templateName, languageCode, parameters, null, null);
+    }
+
+    private WhatsAppSendResponse sendTemplate(String digits,
+                                              String templateName,
+                                              String languageCode,
+                                              List<String> parameters,
+                                              List<String> headerParameters,
+                                              List<String> buttonParameters) {
         String resolvedTemplate = isNotBlank(templateName)
                 ? templateName.trim()
                 : properties.meta().defaultTemplateName();
@@ -238,14 +309,36 @@ public class MetaWhatsAppRelayService {
         templateObj.put("name", resolvedTemplate);
         templateObj.put("language", Map.of("code", resolvedLang));
 
+        List<Map<String, Object>> components = new ArrayList<>();
+        if (headerParameters != null && !headerParameters.isEmpty()) {
+            List<Map<String, Object>> headerObjects = new ArrayList<>();
+            for (String h : headerParameters) {
+                headerObjects.add(Map.of("type", "text", "text", h != null ? h : "-"));
+            }
+            components.add(Map.of("type", "header", "parameters", headerObjects));
+        }
         if (parameters != null && !parameters.isEmpty()) {
             List<Map<String, Object>> paramObjects = new ArrayList<>();
             for (String p : parameters) {
-                paramObjects.add(Map.of("type", "text", "text", p));
+                paramObjects.add(Map.of("type", "text", "text", p != null ? p : "-"));
             }
-            templateObj.put("components", List.of(
-                    Map.of("type", "body", "parameters", paramObjects)
-            ));
+            components.add(Map.of("type", "body", "parameters", paramObjects));
+        }
+        if (buttonParameters != null && !buttonParameters.isEmpty()) {
+            for (int i = 0; i < buttonParameters.size(); i++) {
+                String btnParam = buttonParameters.get(i);
+                if (isNotBlank(btnParam)) {
+                    components.add(Map.of(
+                            "type", "button",
+                            "sub_type", "url",
+                            "index", String.valueOf(i),
+                            "parameters", List.of(Map.of("type", "text", "text", btnParam))
+                    ));
+                }
+            }
+        }
+        if (!components.isEmpty()) {
+            templateObj.put("components", components);
         }
 
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -257,9 +350,16 @@ public class MetaWhatsAppRelayService {
         try {
             return postToMeta(digits, payload);
         } catch (IllegalStateException ex) {
-            if (parameters != null && !parameters.isEmpty() && ex.getMessage() != null && ex.getMessage().contains("132000")) {
-                log.warn("Template '{}' rejected body parameters (#132000); retrying with 0 parameters", resolvedTemplate);
-                return sendTemplate(digits, resolvedTemplate, resolvedLang, null);
+            if (ex.getMessage() != null && ex.getMessage().contains("132000")) {
+                if ((headerParameters != null && !headerParameters.isEmpty())
+                        || (buttonParameters != null && !buttonParameters.isEmpty())) {
+                    log.warn("Template '{}' rejected header/button parameters (#132000); retrying with body-only parameters", resolvedTemplate);
+                    return sendTemplate(digits, resolvedTemplate, resolvedLang, parameters, null, null);
+                }
+                if (parameters != null && !parameters.isEmpty()) {
+                    log.warn("Template '{}' rejected body parameters (#132000); retrying with 0 parameters", resolvedTemplate);
+                    return sendTemplate(digits, resolvedTemplate, resolvedLang, null, null, null);
+                }
             }
             throw ex;
         }

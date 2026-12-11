@@ -120,6 +120,7 @@ fun OutOfOfficeScreen(
     }
 
     LaunchedEffect(profile) {
+        isRefreshing = true
         OutOfOfficeRepository.refreshFromApi(
             role = if (profile.role.contains("ADMIN", ignoreCase = true)) "SUPER_ADMIN" else profile.role,
             staffMemberId = profile.staffId,
@@ -128,6 +129,7 @@ fun OutOfOfficeScreen(
             callerPhone = profile.phone
         )
         refreshTrigger++
+        isRefreshing = false
     }
 
     val filteredNotifications = remember(selectedFilter, searchQuery, refreshTrigger, OutOfOfficeRepository.notifications.size) {
@@ -375,7 +377,16 @@ fun OutOfOfficeScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (filteredNotifications.isEmpty()) {
+                    if (isRefreshing && filteredNotifications.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(40.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(color = NavyPrimary)
+                        }
+                    } else if (filteredNotifications.isEmpty()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -483,8 +494,13 @@ fun OutOfOfficeScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Default.DateRange, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
+                                    
+                                    val timeStr = if (!notification.startTime.isNullOrBlank() && !notification.endTime.isNullOrBlank()) {
+                                        " (${notification.startTime.take(5)} - ${notification.endTime.take(5)})"
+                                    } else ""
+                                    
                                     Text(
-                                        text = "Period: ${notification.startDate} to ${notification.endDate}",
+                                        text = "Period: ${notification.startDate} to ${notification.endDate}$timeStr",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

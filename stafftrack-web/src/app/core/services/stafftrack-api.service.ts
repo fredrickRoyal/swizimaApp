@@ -92,6 +92,9 @@ export interface OutOfOfficeApiDto {
   hostOrganization: string;
   startDate: string;
   endDate: string;
+  startTime?: string;
+  endTime?: string;
+  timeNotApplicable?: boolean;
   purpose: string;
   purposeList?: string[];
   attendingWithOthers?: boolean;
@@ -243,6 +246,25 @@ function resolveFilesApiBaseUrls(): { primary: string; fallback: string } {
     primary: FILES_API_PATH,
     fallback: gw ? `${gw}${FILES_API_PATH}` : FILES_API_PATH,
   };
+}
+
+/**
+ * Strips unresolved template placeholders (e.g. `{{1}}` from WhatsApp button URLs)
+ * and extracts the notification UUID when present.
+ */
+export function sanitizeOutOfOfficeId(rawId: string | null | undefined): string {
+  if (!rawId) return '';
+  let cleaned = rawId.trim();
+  try {
+    cleaned = decodeURIComponent(cleaned).trim();
+  } catch {
+    // Keep raw trimmed value if malformed percent-encoding is present
+  }
+  cleaned = cleaned.replace(/\{\{[^}]*\}\}/g, '').trim();
+  const uuidMatch = cleaned.match(
+    /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/,
+  );
+  return uuidMatch ? uuidMatch[0] : cleaned;
 }
 
 export function extractApiErrorMessage(err: unknown): string {

@@ -39,6 +39,7 @@
         android:label="StaffTracker"
         android:roundIcon="@drawable/ic_stafftrack_logo"
         android:supportsRtl="true"
+        android:testOnly="true"
         android:theme="@style/Theme.StaffTracker"
         android:usesCleartextTraffic="true" >
         <activity

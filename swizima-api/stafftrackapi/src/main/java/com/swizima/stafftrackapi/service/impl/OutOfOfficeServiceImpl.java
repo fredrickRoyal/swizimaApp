@@ -38,6 +38,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -60,7 +61,7 @@ public class OutOfOfficeServiceImpl implements OutOfOfficeService {
     @Override
     @Transactional
     public OutOfOfficeNotificationResponse recordNotification(OutOfOfficeNotificationRequest request) {
-        validateDates(request.startDate(), request.endDate());
+        validateDates(request.startDate(), request.endDate(), request.startTime(), request.endTime());
 
         OutOfOfficeNotification notification = new OutOfOfficeNotification();
         notification.setReferenceNumber(generateReferenceNumber());
@@ -97,7 +98,7 @@ public class OutOfOfficeServiceImpl implements OutOfOfficeService {
     @Override
     @Transactional
     public OutOfOfficeNotificationResponse updateNotification(UUID id, OutOfOfficeNotificationRequest request) {
-        validateDates(request.startDate(), request.endDate());
+        validateDates(request.startDate(), request.endDate(), request.startTime(), request.endTime());
 
         OutOfOfficeNotification notification = findNotification(id);
         OutOfOfficeStatus prevStatus = notification.getStatus();
@@ -653,9 +654,13 @@ public class OutOfOfficeServiceImpl implements OutOfOfficeService {
 
     // ------------------------------------------------------------------ helpers
 
-    private void validateDates(LocalDate startDate, LocalDate endDate) {
+    private void validateDates(LocalDate startDate, LocalDate endDate, LocalTime startTime, LocalTime endTime) {
         if (startDate != null && endDate != null && endDate.isBefore(startDate)) {
             throw new BusinessRuleException("endDate cannot be earlier than startDate");
+        }
+        if (startDate != null && startDate.equals(endDate)
+                && startTime != null && endTime != null && endTime.isBefore(startTime)) {
+            throw new BusinessRuleException("endTime cannot be earlier than startTime on the same day");
         }
     }
 
@@ -673,6 +678,11 @@ public class OutOfOfficeServiceImpl implements OutOfOfficeService {
         n.setHostOrganization(r.hostOrganization().trim());
         n.setStartDate(r.startDate());
         n.setEndDate(r.endDate());
+        boolean noTime = Boolean.TRUE.equals(r.timeNotApplicable())
+                || (r.startTime() == null && r.endTime() == null);
+        n.setTimeNotApplicable(noTime);
+        n.setStartTime(noTime ? null : r.startTime());
+        n.setEndTime(noTime ? null : r.endTime());
 
         List<String> cleanPurposes = r.purposeList() != null
                 ? r.purposeList().stream().map(String::trim).filter(s -> !s.isEmpty()).toList()

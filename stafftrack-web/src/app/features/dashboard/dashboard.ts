@@ -217,7 +217,13 @@ import { Pagination } from '../../shared/pagination/pagination';
                   <td data-label="Duration" style="white-space: nowrap">
                     <div class="where-cell">
                       <strong>{{ store.computeDurationDays(item.startDate, item.endDate) }} day(s)</strong>
-                      <small>{{ item.startDate }} → {{ item.endDate }}</small>
+                      <small>
+                        @if (item.timeNotApplicable || (!item.startTime && !item.endTime)) {
+                          {{ item.startDate }} → {{ item.endDate }} · Time N/A
+                        } @else {
+                          {{ item.startDate }}{{ item.startTime ? ' (' + item.startTime.slice(0, 5) + ')' : '' }} → {{ item.endDate }}{{ item.endTime ? ' (' + item.endTime.slice(0, 5) + ')' : '' }}
+                        }
+                      </small>
                     </div>
                   </td>
                   <td data-label="Purpose & Cover">

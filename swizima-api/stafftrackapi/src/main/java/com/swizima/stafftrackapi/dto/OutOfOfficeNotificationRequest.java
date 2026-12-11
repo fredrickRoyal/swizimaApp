@@ -8,6 +8,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -51,6 +52,12 @@ public record OutOfOfficeNotificationRequest(
 
         @NotNull(message = "endDate is required")
         LocalDate endDate,
+
+        LocalTime startTime,
+
+        LocalTime endTime,
+
+        Boolean timeNotApplicable,
 
         String purpose,
 

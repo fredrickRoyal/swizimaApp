@@ -17,6 +17,14 @@ export const routes: Routes = [
       ),
   },
   {
+    path: 'out-of-office/:id/reject',
+    title: 'Reject Out-of-Office Notification · Staff Out-of-Office Tracker',
+    loadComponent: () =>
+      import('./features/out-of-office/email-action/email-action').then(
+        (m) => m.OutOfOfficeEmailAction
+      ),
+  },
+  {
     path: 'out-of-office/:id/view-report',
     title: 'View Activity Report (Section A & B) · Staff Out-of-Office Tracker',
     loadComponent: () =>

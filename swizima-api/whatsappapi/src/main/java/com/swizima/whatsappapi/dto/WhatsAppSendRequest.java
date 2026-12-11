@@ -15,6 +15,8 @@ public record WhatsAppSendRequest(
         String languageCode,
         List<String> templateParameters,
         List<String> parameters,
+        List<String> headerParameters,
+        List<String> buttonParameters,
         Boolean previewUrl
 ) {
     public List<String> resolvedParameters() {

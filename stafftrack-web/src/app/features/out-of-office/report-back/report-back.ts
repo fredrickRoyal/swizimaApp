@@ -1176,28 +1176,36 @@ export class ReportBack implements OnInit {
     const issuesJoined = cleanIssues.join('; ');
     const achievementsJoined = cleanAchievements.join('; ');
 
-    this.submitting.set(true);
-    this.store.submitOutOfOfficeReportBack(
-      target.id,
-      {
-        ...this.form,
-        whatWasDone: achievementsJoined || target.purpose,
-        whatWasDiscussed: issuesJoined,
-        whatWasAchieved: achievementsJoined || 'Completed as scheduled',
-        outstandingIssues: issuesJoined,
-        keyIssuesList: cleanIssues,
-        achievementsList: cleanAchievements,
-        managementActions: cleanActions,
-        attachments: this.attachments(),
-        submittedAt: new Date().toISOString().slice(0, 10),
+    this.confirm.ask({
+      title: 'Confirm Submit Back to Office Report',
+      message: `Submit Back to Office Report for ${target.destination} (Actual Return Date: ${this.form.actualReturnDate}) and notify supervisors?`,
+      confirmLabel: 'Submit Report',
+      cancelLabel: 'Cancel',
+      onConfirm: () => {
+        this.submitting.set(true);
+        this.store.submitOutOfOfficeReportBack(
+          target.id,
+          {
+            ...this.form,
+            whatWasDone: achievementsJoined || target.purpose,
+            whatWasDiscussed: issuesJoined,
+            whatWasAchieved: achievementsJoined || 'Completed as scheduled',
+            outstandingIssues: issuesJoined,
+            keyIssuesList: cleanIssues,
+            achievementsList: cleanAchievements,
+            managementActions: cleanActions,
+            attachments: this.attachments(),
+            submittedAt: new Date().toISOString().slice(0, 10),
+          },
+          () => {
+            this.submitting.set(false);
+            void this.router.navigateByUrl('/out-of-office');
+          },
+          () => {
+            this.submitting.set(false);
+          }
+        );
       },
-      () => {
-        this.submitting.set(false);
-        void this.router.navigateByUrl('/out-of-office');
-      },
-      () => {
-        this.submitting.set(false);
-      }
-    );
+    });
   }
 }

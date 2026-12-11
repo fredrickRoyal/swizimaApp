@@ -26,6 +26,7 @@ import lombok.experimental.SuperBuilder;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -82,6 +83,15 @@ public class OutOfOfficeNotification extends ParentEntity {
 
     @Column(name = "end_date", nullable = false)
     private LocalDate endDate;
+
+    @Column(name = "start_time")
+    private LocalTime startTime;
+
+    @Column(name = "end_time")
+    private LocalTime endTime;
+
+    @Column(name = "time_not_applicable")
+    private Boolean timeNotApplicable;
 
     @Column(name = "purpose", nullable = false, columnDefinition = "TEXT")
     private String purpose;

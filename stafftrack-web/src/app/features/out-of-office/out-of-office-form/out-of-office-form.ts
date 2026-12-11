@@ -378,6 +378,7 @@ const OTHER_DEPARTMENT_OPTION = 'Other (Specify)';
                   class="input"
                   required
                   [(ngModel)]="form.startDate"
+                  (ngModelChange)="onDateRangeChange()"
                 />
               </div>
 
@@ -390,7 +391,48 @@ const OTHER_DEPARTMENT_OPTION = 'Other (Specify)';
                   class="input"
                   required
                   [(ngModel)]="form.endDate"
+                  (ngModelChange)="onDateRangeChange()"
                 />
+              </div>
+
+              @if (!form.timeNotApplicable) {
+                <div class="field">
+                  <label for="ooo-start-time">Start Time</label>
+                  <input
+                    id="ooo-start-time"
+                    type="time"
+                    name="startTime"
+                    class="input"
+                    [(ngModel)]="form.startTime"
+                  />
+                </div>
+
+                <div class="field">
+                  <label for="ooo-end-time">End Time</label>
+                  <input
+                    id="ooo-end-time"
+                    type="time"
+                    name="endTime"
+                    class="input"
+                    [(ngModel)]="form.endTime"
+                  />
+                </div>
+              }
+
+              <div class="field field-full">
+                <label
+                  for="ooo-time-na"
+                  style="display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer; font-weight: 500"
+                >
+                  <input
+                    id="ooo-time-na"
+                    type="checkbox"
+                    name="timeNotApplicable"
+                    [(ngModel)]="form.timeNotApplicable"
+                    (ngModelChange)="onTimeNotApplicableChange($event)"
+                  />
+                  <span>Time is not applicable</span>
+                </label>
               </div>
 
               @if (isDeptOrUnitHeadSubmitter()) {
@@ -707,6 +749,9 @@ export class OutOfOfficeForm implements OnInit {
     hostOrganization: '',
     startDate: new Date().toISOString().slice(0, 10),
     endDate: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
+    startTime: '',
+    endTime: '',
+    timeNotApplicable: true,
     actingOfficer: 'Assigned by Unit Supervisor',
     contactPhone: '',
     unitHeadSupervisorId: '' as string | undefined,
@@ -881,6 +926,11 @@ export class OutOfOfficeForm implements OnInit {
       hostOrganization: existing.hostOrganization,
       startDate: existing.startDate,
       endDate: existing.endDate,
+      startTime: existing.startTime ? existing.startTime.slice(0, 5) : '',
+      endTime: existing.endTime ? existing.endTime.slice(0, 5) : '',
+      timeNotApplicable: Boolean(
+        existing.timeNotApplicable || (!existing.startTime && !existing.endTime)
+      ),
       actingOfficer: existing.actingOfficer,
       contactPhone: existing.contactPhone,
       unitHeadSupervisorId: existing.unitHeadSupervisorId,
@@ -1058,6 +1108,24 @@ export class OutOfOfficeForm implements OnInit {
     };
   }
 
+  protected onDateRangeChange(): void {
+    const sameDay = Boolean(
+      this.form.startDate && this.form.endDate && this.form.startDate === this.form.endDate
+    );
+    this.form.timeNotApplicable = !sameDay;
+    this.onTimeNotApplicableChange(!sameDay);
+  }
+
+  protected onTimeNotApplicableChange(checked: boolean): void {
+    if (checked) {
+      this.form.startTime = '';
+      this.form.endTime = '';
+    } else {
+      if (!this.form.startTime) this.form.startTime = '08:00';
+      if (!this.form.endTime) this.form.endTime = '17:00';
+    }
+  }
+
   protected saveForm(): void {
     if (!this.form.destination.trim() || !this.form.hostOrganization.trim()) return;
 
@@ -1109,6 +1177,22 @@ export class OutOfOfficeForm implements OnInit {
         }))
       : [];
 
+    if (
+      !this.form.timeNotApplicable &&
+      this.form.startDate &&
+      this.form.endDate &&
+      this.form.startDate === this.form.endDate &&
+      this.form.startTime &&
+      this.form.endTime &&
+      this.form.endTime < this.form.startTime
+    ) {
+      this.store.apiNotice.set({
+        tone: 'error',
+        text: 'End Time cannot be earlier than Start Time on the same day.',
+      });
+      return;
+    }
+
     const isDirectToOverallHead = !this.editingId() && this.isDeptOrUnitHeadSubmitter();
     if (
       !isDirectToOverallHead &&
@@ -1125,8 +1209,6 @@ export class OutOfOfficeForm implements OnInit {
     }
 
     const currentSession = this.auth.session();
-    this.submitting.set(true);
-
     const hasUnitHead =
       !isDirectToOverallHead &&
       Boolean(
@@ -1136,52 +1218,80 @@ export class OutOfOfficeForm implements OnInit {
         this.form.unitHeadPhone.trim()
       );
     const todayIso = new Date().toISOString().slice(0, 10);
+    const timeSummary =
+      this.form.timeNotApplicable || (!this.form.startTime && !this.form.endTime)
+        ? 'Time N/A'
+        : `${this.form.startTime || '—'} – ${this.form.endTime || '—'}`;
+    const reviewerTarget = isDirectToOverallHead
+      ? 'Overall Head'
+      : this.form.unitHeadName.trim() || 'Unit Head';
 
-    this.store.saveOutOfOffice(
-      {
-        staffMemberId: this.selectedStaffMemberId || undefined,
-        officerName: (this.form.officerName || currentSession?.fullName || 'Officer').trim(),
-        officerRole: resolvedDesignation,
-        department: resolvedDepartment,
-        dutyStation: resolvedStation,
-        engagementType: this.form.engagementType,
-        destination: this.form.destination.trim(),
-        hostOrganization: this.form.hostOrganization.trim(),
-        startDate: this.form.startDate,
-        endDate: this.form.endDate,
-        purpose: joinedPurpose,
-        purposeList: cleanPurposes.length > 0 ? cleanPurposes : [joinedPurpose],
-        attendingWithOthers: this.attendingWithOthers,
-        attendingOfficers: cleanAttending,
-        actingOfficer: this.form.actingOfficer || 'Assigned by Unit Supervisor',
-        contactPhone: this.form.contactPhone,
-        unitHeadSupervisorId: isDirectToOverallHead
-          ? undefined
-          : this.form.unitHeadSupervisorId || undefined,
-        unitHeadName: isDirectToOverallHead ? undefined : this.form.unitHeadName.trim() || undefined,
-        unitHeadEmail: isDirectToOverallHead
-          ? undefined
-          : this.form.unitHeadEmail.trim() || undefined,
-        unitHeadPhone: isDirectToOverallHead
-          ? undefined
-          : this.form.unitHeadPhone.trim() || undefined,
-        status: this.editingId()
-          ? this.form.status
-          : hasUnitHead
-            ? 'PENDING_APPROVAL'
-            : this.form.startDate > todayIso
-              ? 'APPROVED'
-              : 'ACTIVE_AWAY',
-        ...(isDirectToOverallHead ? { submitterRole: this.auth.resolvedSystemRole() } : {}),
-      } as Omit<OutOfOfficeNotification, 'id' | 'createdAt'>,
-      this.editingId(),
-      () => {
-        this.submitting.set(false);
-        void this.router.navigateByUrl('/out-of-office');
+    this.confirm.ask({
+      title: this.editingId()
+        ? 'Confirm Update Out-of-Office Notification'
+        : 'Confirm Submit Out-of-Office Notification',
+      message: `${this.editingId() ? 'Update' : 'Submit'} Out-of-Office Notification for ${this.form.destination.trim()} (${this.form.startDate} → ${this.form.endDate}, ${timeSummary}) and notify ${reviewerTarget}?`,
+      confirmLabel: this.editingId() ? 'Update Notification' : 'Submit Notification',
+      cancelLabel: 'Cancel',
+      onConfirm: () => {
+        this.submitting.set(true);
+        this.store.saveOutOfOffice(
+          {
+            staffMemberId: this.selectedStaffMemberId || undefined,
+            officerName: (this.form.officerName || currentSession?.fullName || 'Officer').trim(),
+            officerRole: resolvedDesignation,
+            department: resolvedDepartment,
+            dutyStation: resolvedStation,
+            engagementType: this.form.engagementType,
+            destination: this.form.destination.trim(),
+            hostOrganization: this.form.hostOrganization.trim(),
+            startDate: this.form.startDate,
+            endDate: this.form.endDate,
+            timeNotApplicable:
+              this.form.timeNotApplicable || (!this.form.startTime && !this.form.endTime),
+            startTime:
+              this.form.timeNotApplicable || !this.form.startTime
+                ? undefined
+                : this.form.startTime.slice(0, 5),
+            endTime:
+              this.form.timeNotApplicable || !this.form.endTime
+                ? undefined
+                : this.form.endTime.slice(0, 5),
+            purpose: joinedPurpose,
+            purposeList: cleanPurposes.length > 0 ? cleanPurposes : [joinedPurpose],
+            attendingWithOthers: this.attendingWithOthers,
+            attendingOfficers: cleanAttending,
+            actingOfficer: this.form.actingOfficer || 'Assigned by Unit Supervisor',
+            contactPhone: this.form.contactPhone,
+            unitHeadSupervisorId: isDirectToOverallHead
+              ? undefined
+              : this.form.unitHeadSupervisorId || undefined,
+            unitHeadName: isDirectToOverallHead ? undefined : this.form.unitHeadName.trim() || undefined,
+            unitHeadEmail: isDirectToOverallHead
+              ? undefined
+              : this.form.unitHeadEmail.trim() || undefined,
+            unitHeadPhone: isDirectToOverallHead
+              ? undefined
+              : this.form.unitHeadPhone.trim() || undefined,
+            status: this.editingId()
+              ? this.form.status
+              : hasUnitHead
+                ? 'PENDING_APPROVAL'
+                : this.form.startDate > todayIso
+                  ? 'APPROVED'
+                  : 'ACTIVE_AWAY',
+            ...(isDirectToOverallHead ? { submitterRole: this.auth.resolvedSystemRole() } : {}),
+          } as Omit<OutOfOfficeNotification, 'id' | 'createdAt'>,
+          this.editingId(),
+          () => {
+            this.submitting.set(false);
+            void this.router.navigateByUrl('/out-of-office');
+          },
+          () => {
+            this.submitting.set(false);
+          }
+        );
       },
-      () => {
-        this.submitting.set(false);
-      }
-    );
+    });
   }
 }
