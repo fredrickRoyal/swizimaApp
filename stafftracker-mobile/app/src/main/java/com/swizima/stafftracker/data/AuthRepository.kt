@@ -9,10 +9,10 @@ data class StaffProfile(
     val fullName: String,
     val email: String? = null,
     val phone: String = "",
-    val position: String = "Officer", // Human-readable Designation
-    val role: String = "STAFF_OFFICER", // Background System Access Role
-    val department: String = "Department of Refugees",
-    val organizationName: String = "Office of the Prime Minister (OPM)",
+    val position: String = "",
+    val role: String = "",
+    val department: String = "",
+    val organizationName: String = "",
     val loginMode: String = "email"
 )
 
@@ -20,8 +20,7 @@ data class OtpChallengeInfo(
     val otpReference: String,
     val identifier: String,
     val maskedIdentifier: String,
-    val loginMode: String,
-    val mockCode: String? = null
+    val loginMode: String
 )
 
 object AuthRepository {
@@ -37,7 +36,15 @@ object AuthRepository {
     private const val KEY_STAFF_ORG = "staff_org"
     private const val KEY_LOGIN_MODE = "login_mode"
 
+    fun isValidProfile(profile: StaffProfile?): Boolean {
+        return profile != null && profile.staffId.isNotBlank() && profile.fullName.isNotBlank()
+    }
+
     fun saveSession(context: Context, profile: StaffProfile) {
+        if (!isValidProfile(profile)) {
+            clearSession(context)
+            return
+        }
         try {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs.edit()
@@ -68,14 +75,14 @@ object AuthRepository {
             val isLoggedIn = prefs.getBoolean(KEY_IS_LOGGED_IN, false)
             if (!isLoggedIn) return null
 
-            val staffId = prefs.getString(KEY_STAFF_ID, null) ?: return null
-            val name = prefs.getString(KEY_STAFF_NAME, null) ?: return null
+            val staffId = prefs.getString(KEY_STAFF_ID, null)?.takeIf { it.isNotBlank() } ?: return null
+            val name = prefs.getString(KEY_STAFF_NAME, null)?.takeIf { it.isNotBlank() } ?: return null
             val email = prefs.getString(KEY_STAFF_EMAIL, null)?.takeIf { it.isNotBlank() }
             val phone = prefs.getString(KEY_STAFF_PHONE, "") ?: ""
-            val position = prefs.getString(KEY_STAFF_POSITION, "Officer") ?: "Officer"
-            val sysRole = prefs.getString(KEY_STAFF_ROLE, "STAFF_OFFICER") ?: "STAFF_OFFICER"
-            val dept = prefs.getString(KEY_STAFF_DEPT, "Department of Refugees") ?: "Department of Refugees"
-            val org = prefs.getString(KEY_STAFF_ORG, "Office of the Prime Minister (OPM)") ?: "Office of the Prime Minister (OPM)"
+            val position = prefs.getString(KEY_STAFF_POSITION, "") ?: ""
+            val sysRole = prefs.getString(KEY_STAFF_ROLE, "") ?: ""
+            val dept = prefs.getString(KEY_STAFF_DEPT, "") ?: ""
+            val org = prefs.getString(KEY_STAFF_ORG, "") ?: ""
             val mode = prefs.getString(KEY_LOGIN_MODE, "email") ?: "email"
 
             StaffProfile(

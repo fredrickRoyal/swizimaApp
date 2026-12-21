@@ -88,9 +88,9 @@ const OTHER_DEPARTMENT_OPTION = 'Other (Specify)';
       opacity: 0.92;
     }
     .officer-disclosure {
-      border: 1px solid var(--border-strong);
+      border: 1px solid var(--border);
       border-radius: var(--radius);
-      background: var(--bg-subtle);
+      background: var(--bg-elevated);
       margin-bottom: 1.15rem;
     }
     .officer-disclosure > summary {
@@ -458,7 +458,7 @@ const OTHER_DEPARTMENT_OPTION = 'Other (Specify)';
             <div>
               <h2>Purpose &amp; Deliverables *</h2>
             </div>
-            <button type="button" class="btn btn-sm btn-primary" (click)="addPurposeRow()">
+            <button type="button" class="btn btn-sm" (click)="addPurposeRow()">
               <app-icon name="plus" />
               <span>Add Purpose / Deliverable</span>
             </button>
@@ -532,7 +532,7 @@ const OTHER_DEPARTMENT_OPTION = 'Other (Specify)';
               </div>
 
               @if (attendingWithOthers) {
-                <button type="button" class="btn btn-sm btn-primary" (click)="addAttendingOfficerRow()">
+                <button type="button" class="btn btn-sm" (click)="addAttendingOfficerRow()">
                   <app-icon name="plus" />
                   <span>Add Attending Officer</span>
                 </button>

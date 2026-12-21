@@ -18,7 +18,12 @@ import {
   OtpChannel,
 } from '../../core/services/auth.service';
 import { StaffTrackStore } from '../../core/services/stafftrack.store';
-import { StaffTrackApiService } from '../../core/services/stafftrack-api.service';
+import { firstValueFrom, forkJoin } from 'rxjs';
+import {
+  MasterLookupApiDto,
+  StaffTrackApiService,
+  extractApiErrorMessage,
+} from '../../core/services/stafftrack-api.service';
 import { MobileAppRelease } from '../../core/models/stafftrack.models';
 import { ThemeService } from '../../core/services/theme.service';
 import { Icon } from '../../shared/icon/icon';
@@ -429,6 +434,29 @@ import { Icon } from '../../shared/icon/icon';
       justify-content: center;
       gap: 0.35rem;
     }
+    .signup-divider {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      color: var(--text-muted);
+      font-size: 0.78rem;
+      margin-top: 0.25rem;
+    }
+    .signup-divider::before,
+    .signup-divider::after {
+      content: '';
+      flex: 1;
+      height: 1px;
+      background: var(--border);
+    }
+    .success-banner {
+      padding: 0.72rem 0.9rem;
+      border-radius: var(--radius-sm);
+      background: var(--success-bg);
+      color: var(--success);
+      font-size: 0.84rem;
+      font-weight: 500;
+    }
   `,
   template: `
     <div class="auth-shell">
@@ -509,6 +537,12 @@ import { Icon } from '../../shared/icon/icon';
                 <span>Phone number</span>
               </button>
             </div>
+
+            @if (registerSuccessMessage()) {
+              <div class="success-banner" role="status" aria-live="polite">
+                {{ registerSuccessMessage() }}
+              </div>
+            }
 
             @if (errorMessage()) {
               <div class="error-banner" role="alert" aria-live="polite">
@@ -619,11 +653,24 @@ import { Icon } from '../../shared/icon/icon';
               <button
                 type="submit"
                 class="btn btn-primary"
-                style="min-height: 48px; width: 100%"
+                style="min-height: 44px; width: 100%"
                 [disabled]="auth.loading()"
               >
                 <span>{{ auth.loading() ? 'Sending Verification Code...' : 'Send Verification Code' }}</span>
                 <app-icon name="arrowRight" />
+              </button>
+
+              <div class="signup-divider"><span>New staff member?</span></div>
+
+              <button
+                type="button"
+                class="btn"
+                style="min-height: 42px; width: 100%"
+                [disabled]="auth.loading()"
+                (click)="openRegisterModal()"
+              >
+                <app-icon name="users" />
+                <span>Register / Sign Up</span>
               </button>
             </form>
           } @else {
@@ -636,6 +683,12 @@ import { Icon } from '../../shared/icon/icon';
                 <strong>{{ auth.challenge()?.maskedIdentifier }}</strong>.
               </p>
             </div>
+
+            @if (registerSuccessMessage()) {
+              <div class="success-banner" role="status" aria-live="polite">
+                {{ registerSuccessMessage() }}
+              </div>
+            }
 
             @if (errorMessage()) {
               <div class="error-banner" role="alert" aria-live="polite">
@@ -756,6 +809,249 @@ import { Icon } from '../../shared/icon/icon';
         </div>
       </section>
     </div>
+
+    @if (showRegisterModal()) {
+      <div class="modal-backdrop" (click)="closeRegisterModal()">
+        <div
+          class="modal-card"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="register-modal-title"
+          (click)="$event.stopPropagation()"
+        >
+          <div class="modal-header">
+            <div>
+              <h2 id="register-modal-title" style="font-size: 1.05rem; font-weight: 700">
+                Register / Sign Up
+              </h2>
+              <p style="font-size: 0.78rem; color: var(--text-muted); margin-top: 0.15rem">
+                Register your staff profile to sign in with OTP verification.
+              </p>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm btn-ghost"
+              aria-label="Close registration modal"
+              (click)="closeRegisterModal()"
+            >
+              ✕
+            </button>
+          </div>
+
+          <form class="modal-body" (ngSubmit)="submitRegistration()">
+            @if (registerError()) {
+              <div class="error-banner" role="alert" aria-live="polite">
+                {{ registerError() }}
+              </div>
+            }
+
+            @if (loadingLookups()) {
+              <p style="font-size: 0.84rem; color: var(--text-muted)">
+                Loading departments, designations, and duty stations...
+              </p>
+            }
+
+            <div class="form-grid">
+              <div class="field">
+                <label for="reg-surname">Surname *</label>
+                <input
+                  id="reg-surname"
+                  name="surname"
+                  class="input"
+                  required
+                  placeholder="e.g. Tamale"
+                  [(ngModel)]="regForm.surname"
+                />
+              </div>
+
+              <div class="field">
+                <label for="reg-lastname">Last Name *</label>
+                <input
+                  id="reg-lastname"
+                  name="lastName"
+                  class="input"
+                  required
+                  placeholder="e.g. Mark"
+                  [(ngModel)]="regForm.lastName"
+                />
+              </div>
+
+              <div class="field">
+                <label for="reg-email">Email Address *</label>
+                <input
+                  id="reg-email"
+                  name="email"
+                  type="email"
+                  class="input"
+                  required
+                  placeholder="name@organisation.go.ug"
+                  [(ngModel)]="regForm.email"
+                />
+              </div>
+
+              <div class="field">
+                <label for="reg-alt-email">Alternative Email</label>
+                <input
+                  id="reg-alt-email"
+                  name="alternativeEmail"
+                  type="email"
+                  class="input"
+                  placeholder="Optional secondary email"
+                  [(ngModel)]="regForm.alternativeEmail"
+                />
+              </div>
+
+              <div class="field">
+                <label for="reg-phone">Phone Number *</label>
+                <div class="phone-row">
+                  <select
+                    id="reg-phone-dial"
+                    name="primaryDial"
+                    class="select"
+                    aria-label="Primary phone country code"
+                    [(ngModel)]="regForm.primaryDial"
+                  >
+                    @for (c of countries; track c.code) {
+                      <option [value]="c.dial">{{ c.flag }} {{ c.dial }}</option>
+                    }
+                  </select>
+                  <input
+                    id="reg-phone"
+                    name="primaryPhoneLocal"
+                    type="tel"
+                    class="input"
+                    required
+                    placeholder="700 000 000"
+                    [(ngModel)]="regForm.primaryPhoneLocal"
+                  />
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="reg-alt-phone">Alternative Phone</label>
+                <div class="phone-row">
+                  <select
+                    id="reg-alt-phone-dial"
+                    name="altDial"
+                    class="select"
+                    aria-label="Alternative phone country code"
+                    [(ngModel)]="regForm.altDial"
+                  >
+                    @for (c of countries; track c.code) {
+                      <option [value]="c.dial">{{ c.flag }} {{ c.dial }}</option>
+                    }
+                  </select>
+                  <input
+                    id="reg-alt-phone"
+                    name="altPhoneLocal"
+                    type="tel"
+                    class="input"
+                    placeholder="Optional"
+                    [(ngModel)]="regForm.altPhoneLocal"
+                  />
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="reg-designation">Designation *</label>
+                <select
+                  id="reg-designation"
+                  name="selectedDesignation"
+                  class="select"
+                  required
+                  [(ngModel)]="regForm.selectedDesignation"
+                >
+                  <option value="">-- Select Designation --</option>
+                  @for (d of designations(); track d.id) {
+                    <option [value]="d.name">{{ d.name }}</option>
+                  }
+                  <option value="__OTHER__">Other (specify)</option>
+                </select>
+              </div>
+
+              @if (regForm.selectedDesignation === '__OTHER__') {
+                <div class="field">
+                  <label for="reg-other-designation">Specify Designation *</label>
+                  <input
+                    id="reg-other-designation"
+                    name="otherDesignation"
+                    class="input"
+                    required
+                    placeholder="Enter your designation"
+                    [(ngModel)]="regForm.otherDesignation"
+                  />
+                </div>
+              }
+
+              <div class="field">
+                <label for="reg-department">Department / Unit *</label>
+                <select
+                  id="reg-department"
+                  name="selectedDepartment"
+                  class="select"
+                  required
+                  [(ngModel)]="regForm.selectedDepartment"
+                >
+                  <option value="">-- Select Department / Unit --</option>
+                  @for (dept of departments(); track dept.id) {
+                    <option [value]="dept.name">{{ dept.name }}</option>
+                  }
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="reg-station">Duty Station *</label>
+                <select
+                  id="reg-station"
+                  name="selectedDutyStation"
+                  class="select"
+                  required
+                  [(ngModel)]="regForm.selectedDutyStation"
+                >
+                  <option value="">-- Select Duty Station --</option>
+                  @for (st of dutyStations(); track st.id) {
+                    <option [value]="st.name">{{ st.name }}</option>
+                  }
+                  <option value="__OTHER__">Other (specify)</option>
+                </select>
+              </div>
+
+              @if (regForm.selectedDutyStation === '__OTHER__') {
+                <div class="field">
+                  <label for="reg-other-station">Specify Duty Station *</label>
+                  <input
+                    id="reg-other-station"
+                    name="otherDutyStation"
+                    class="input"
+                    required
+                    placeholder="Enter your duty station"
+                    [(ngModel)]="regForm.otherDutyStation"
+                  />
+                </div>
+              }
+            </div>
+
+            <div class="modal-footer" style="padding: 0.75rem 0 0; border-top: 1px solid var(--border)">
+              <button
+                type="button"
+                class="btn"
+                [disabled]="registering()"
+                (click)="closeRegisterModal()"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                class="btn btn-primary"
+                [disabled]="registering() || loadingLookups()"
+              >
+                <span>{{ registering() ? 'Registering...' : 'Register' }}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    }
   `,
 })
 export class Login implements OnDestroy {
@@ -776,6 +1072,35 @@ export class Login implements OnDestroy {
   protected readonly errorMessage = signal('');
   protected readonly otpSlots = [0, 1, 2, 3, 4, 5] as const;
   protected readonly latestApk = signal<MobileAppRelease | null>(null);
+
+  protected readonly showRegisterModal = signal(false);
+  protected readonly loadingLookups = signal(false);
+  protected readonly registering = signal(false);
+  protected readonly registerError = signal('');
+  protected readonly registerSuccessMessage = signal('');
+  protected readonly designations = signal<MasterLookupApiDto[]>([]);
+  protected readonly departments = signal<MasterLookupApiDto[]>([]);
+  protected readonly dutyStations = signal<MasterLookupApiDto[]>([]);
+
+  protected regForm = this.createEmptyRegForm();
+
+  private createEmptyRegForm() {
+    return {
+      surname: '',
+      lastName: '',
+      email: '',
+      alternativeEmail: '',
+      primaryDial: '+256',
+      primaryPhoneLocal: '',
+      altDial: '+256',
+      altPhoneLocal: '',
+      selectedDesignation: '',
+      otherDesignation: '',
+      selectedDepartment: '',
+      selectedDutyStation: '',
+      otherDutyStation: '',
+    };
+  }
 
   constructor() {
     this.store.loadChannelConfigs();
@@ -984,6 +1309,179 @@ export class Login implements OnDestroy {
       if (err?.name === 'AbortError') {
         return;
       }
+    }
+  }
+
+  protected openRegisterModal(): void {
+    this.registerError.set('');
+    this.showRegisterModal.set(true);
+    if (
+      this.designations().length === 0 ||
+      this.departments().length === 0 ||
+      this.dutyStations().length === 0
+    ) {
+      void this.loadRegistrationLookups();
+    }
+  }
+
+  protected closeRegisterModal(): void {
+    if (this.registering()) return;
+    this.showRegisterModal.set(false);
+    this.registerError.set('');
+  }
+
+  private async loadRegistrationLookups(): Promise<void> {
+    this.loadingLookups.set(true);
+    this.registerError.set('');
+    try {
+      const { desigs, depts, stations } = await firstValueFrom(
+        forkJoin({
+          desigs: this.api.getAllDesignations(),
+          depts: this.api.getAllDepartments(),
+          stations: this.api.getAllDutyStations(),
+        })
+      );
+      const cleanDesigs = desigs.filter((d) => d.name?.trim());
+      this.designations.set(cleanDesigs);
+      this.departments.set(depts.filter((d) => d.name?.trim()));
+      this.dutyStations.set(stations.filter((s) => s.name?.trim()));
+
+      if (!this.regForm.selectedDesignation && cleanDesigs.length > 0) {
+        this.regForm.selectedDesignation = cleanDesigs[0].name;
+      }
+      if (!this.regForm.selectedDepartment && this.departments().length > 0) {
+        this.regForm.selectedDepartment = this.departments()[0].name;
+      }
+      if (!this.regForm.selectedDutyStation && this.dutyStations().length > 0) {
+        this.regForm.selectedDutyStation = this.dutyStations()[0].name;
+      }
+    } catch (err) {
+      this.registerError.set(
+        extractApiErrorMessage(err) || 'Could not load dropdown options from server.'
+      );
+    } finally {
+      this.loadingLookups.set(false);
+    }
+  }
+
+  private formatPhoneForApi(dial: string, rawLocal: string): string {
+    const cleaned = rawLocal.trim().replace(/[\s\-()]/g, '');
+    if (!cleaned) return '';
+    if (cleaned.startsWith('+')) return cleaned;
+    const dialDigits = dial.replace('+', '');
+    const stripped =
+      cleaned.startsWith(dialDigits) && cleaned.length > 9
+        ? cleaned.slice(dialDigits.length)
+        : cleaned.replace(/^0+/, '');
+    return stripped ? `${dial}${stripped}` : '';
+  }
+
+  protected async submitRegistration(): Promise<void> {
+    const surname = this.regForm.surname.trim();
+    const lastName = this.regForm.lastName.trim();
+    const email = this.regForm.email.trim().toLowerCase();
+    const altEmail = this.regForm.alternativeEmail.trim().toLowerCase();
+    const primaryPhone = this.formatPhoneForApi(
+      this.regForm.primaryDial,
+      this.regForm.primaryPhoneLocal
+    );
+    const altPhone = this.regForm.altPhoneLocal.trim()
+      ? this.formatPhoneForApi(this.regForm.altDial, this.regForm.altPhoneLocal)
+      : '';
+
+    const resolvedDesignation =
+      this.regForm.selectedDesignation === '__OTHER__'
+        ? this.regForm.otherDesignation.trim()
+        : this.regForm.selectedDesignation.trim();
+    const resolvedDepartment = this.regForm.selectedDepartment.trim();
+    const resolvedStation =
+      this.regForm.selectedDutyStation === '__OTHER__'
+        ? this.regForm.otherDutyStation.trim()
+        : this.regForm.selectedDutyStation.trim();
+
+    if (!surname) {
+      this.registerError.set('Please enter your surname.');
+      return;
+    }
+    if (!lastName) {
+      this.registerError.set('Please enter your last name.');
+      return;
+    }
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      this.registerError.set('Please enter a valid email address.');
+      return;
+    }
+    if (altEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(altEmail)) {
+      this.registerError.set('Please enter a valid alternative email address.');
+      return;
+    }
+    if (!primaryPhone || primaryPhone.replace(/\D/g, '').length < 9) {
+      this.registerError.set('Please enter a valid phone number.');
+      return;
+    }
+    if (altPhone && altPhone.replace(/\D/g, '').length < 9) {
+      this.registerError.set('Please enter a valid alternative phone number.');
+      return;
+    }
+    if (!resolvedDesignation) {
+      this.registerError.set('Please select or specify your designation.');
+      return;
+    }
+    if (!resolvedDepartment) {
+      this.registerError.set('Please select your department / unit.');
+      return;
+    }
+    if (!resolvedStation) {
+      this.registerError.set('Please select or specify your duty station.');
+      return;
+    }
+
+    const matchedDesigId =
+      this.regForm.selectedDesignation === '__OTHER__'
+        ? undefined
+        : this.designations().find((d) => d.name === resolvedDesignation)?.id;
+    const matchedDeptId = this.departments().find(
+      (d) => d.name === resolvedDepartment
+    )?.id;
+    const matchedStationId =
+      this.regForm.selectedDutyStation === '__OTHER__'
+        ? undefined
+        : this.dutyStations().find((s) => s.name === resolvedStation)?.id;
+
+    this.registerError.set('');
+    this.registering.set(true);
+    try {
+      await firstValueFrom(
+        this.api.registerStaff({
+          surname,
+          lastName,
+          email,
+          alternativeEmail: altEmail || undefined,
+          phone: primaryPhone,
+          alternativePhone: altPhone || undefined,
+          designation: resolvedDesignation,
+          designationId: matchedDesigId,
+          department: resolvedDepartment,
+          departmentId: matchedDeptId,
+          dutyStation: resolvedStation,
+          dutyStationId: matchedStationId,
+          status: 'ACTIVE',
+        })
+      );
+      this.showRegisterModal.set(false);
+      this.regForm = this.createEmptyRegForm();
+      this.setLoginMode('email');
+      this.emailInput.set(email);
+      this.errorMessage.set('');
+      this.registerSuccessMessage.set(
+        `Registration successful! You can now sign in with ${email}.`
+      );
+    } catch (err) {
+      this.registerError.set(
+        extractApiErrorMessage(err) || 'Registration failed. Please try again.'
+      );
+    } finally {
+      this.registering.set(false);
     }
   }
 

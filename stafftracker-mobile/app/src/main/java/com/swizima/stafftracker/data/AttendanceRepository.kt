@@ -23,19 +23,9 @@ data class AttendanceRecord(
 object AttendanceRepository {
     var isCheckedIn by mutableStateOf(false)
     var currentShiftStartTime by mutableStateOf<String?>(null)
-    var activeLocationName by mutableStateOf("Plot 12, Industrial Area, Kampala")
+    var activeLocationName by mutableStateOf("")
 
-    val attendanceHistory = mutableStateListOf<AttendanceRecord>(
-        AttendanceRecord(
-            id = "att_01",
-            date = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()),
-            checkInTime = "08:00 AM",
-            checkOutTime = "05:00 PM",
-            locationName = "Plot 12, Industrial Area, Kampala",
-            totalHours = "9.0 hrs",
-            status = "COMPLETED"
-        )
-    )
+    val attendanceHistory = mutableStateListOf<AttendanceRecord>()
 
     suspend fun clockIn(location: String): Boolean = withContext(Dispatchers.IO) {
         val nowTime = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())

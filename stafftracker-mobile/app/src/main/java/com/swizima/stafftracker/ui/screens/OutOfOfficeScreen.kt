@@ -81,7 +81,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun OutOfOfficeScreen(
     profile: StaffProfile,
-    defaultFilter: String = "ACTIVE_PENDING",
+    defaultFilter: String = "PENDING",
     onNavigateToCreate: () -> Unit,
     onNavigateToDetails: (String) -> Unit,
     onNavigateToReportBack: (String) -> Unit,
@@ -95,32 +95,16 @@ fun OutOfOfficeScreen(
             profile.role.equals("OVERALL_HEAD", ignoreCase = true) ||
             profile.role.equals("SUPER_ADMIN", ignoreCase = true)
 
+    var isInitialLoading by remember { mutableStateOf(OutOfOfficeRepository.notifications.isEmpty()) }
     var isRefreshing by remember { mutableStateOf(false) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
-    var selectedFilter by remember { mutableStateOf(defaultFilter) }
+    var selectedFilter by remember(defaultFilter) { mutableStateOf(defaultFilter) }
     var expandedFilterDropdown by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
     var pendingDecisionTarget by remember { mutableStateOf<Pair<OutOfOfficeNotification, String>?>(null) }
 
-    fun refreshData() {
-        scope.launch {
-            isRefreshing = true
-            OutOfOfficeRepository.refreshFromApi(
-                role = if (profile.role.contains("ADMIN", ignoreCase = true)) "SUPER_ADMIN" else profile.role,
-                staffMemberId = profile.staffId,
-                officerName = profile.fullName,
-                callerEmail = profile.email ?: "",
-                callerPhone = profile.phone
-            )
-            refreshTrigger++
-            isRefreshing = false
-            Toast.makeText(ctx, "Refreshed out-of-office data", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    LaunchedEffect(profile) {
-        isRefreshing = true
+    suspend fun fetchNotifications() {
         OutOfOfficeRepository.refreshFromApi(
             role = if (profile.role.contains("ADMIN", ignoreCase = true)) "SUPER_ADMIN" else profile.role,
             staffMemberId = profile.staffId,
@@ -129,7 +113,31 @@ fun OutOfOfficeScreen(
             callerPhone = profile.phone
         )
         refreshTrigger++
-        isRefreshing = false
+    }
+
+    fun refreshData() {
+        if (isRefreshing || isInitialLoading) return
+        scope.launch {
+            isRefreshing = true
+            try {
+                fetchNotifications()
+                Toast.makeText(ctx, "Refreshed out-of-office data", Toast.LENGTH_SHORT).show()
+            } finally {
+                isRefreshing = false
+            }
+        }
+    }
+
+    LaunchedEffect(profile) {
+        val showInitialLoader = OutOfOfficeRepository.notifications.isEmpty()
+        isInitialLoading = showInitialLoader
+        isRefreshing = !showInitialLoader
+        try {
+            fetchNotifications()
+        } finally {
+            isInitialLoading = false
+            isRefreshing = false
+        }
     }
 
     val filteredNotifications = remember(selectedFilter, searchQuery, refreshTrigger, OutOfOfficeRepository.notifications.size) {
@@ -148,12 +156,6 @@ fun OutOfOfficeScreen(
                         it.status == OutOfOfficeStatus.PENDING_APPROVAL ||
                         it.unitHeadApprovalStatus == UnitHeadApprovalStatus.PENDING_UNIT_HEAD) &&
                         (it.unitHeadApprovalStatus == UnitHeadApprovalStatus.PENDING_UNIT_HEAD || it.status == OutOfOfficeStatus.PENDING_APPROVAL)
-            }
-            "ACTIVE_PENDING" -> baseList.filter {
-                it.status == OutOfOfficeStatus.PENDING_APPROVAL ||
-                        it.unitHeadApprovalStatus == UnitHeadApprovalStatus.PENDING_UNIT_HEAD ||
-                        it.status == OutOfOfficeStatus.ACTIVE_AWAY ||
-                        it.status == OutOfOfficeStatus.APPROVED
             }
             "AWAY" -> baseList.filter { it.status == OutOfOfficeStatus.ACTIVE_AWAY }
             "PENDING" -> baseList.filter {
@@ -242,151 +244,153 @@ fun OutOfOfficeScreen(
             }
         }
     ) { innerPadding ->
-        PullToRefreshBox(
-            isRefreshing = isRefreshing,
-            onRefresh = { refreshData() },
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .background(MaterialTheme.colorScheme.background)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (selectedFilter == "MY_REQUESTS") "Out of office notifications" else "My Notifications",
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                        color = TextPrimaryNavy
-                    )
+                Text(
+                    text = if (selectedFilter == "MY_REQUESTS") "Out of office notifications" else "My Notifications",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                    color = TextPrimaryNavy
+                )
 
-                    IconButton(onClick = { refreshData() }) {
-                        if (isRefreshing) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = NavyPrimary)
-                        } else {
-                            Icon(Icons.Default.Refresh, contentDescription = "Refresh Data", tint = NavyPrimary)
-                        }
-                    }
+                IconButton(
+                    onClick = { refreshData() },
+                    enabled = !isRefreshing && !isInitialLoading
+                ) {
+                    Icon(
+                        Icons.Default.Refresh,
+                        contentDescription = "Refresh Data",
+                        tint = if (isRefreshing || isInitialLoading) NavyPrimary.copy(alpha = 0.4f) else NavyPrimary
+                    )
+                }
+            }
+
+            // Filter Dropdown Row
+            ExposedDropdownMenuBox(
+                expanded = expandedFilterDropdown,
+                onExpandedChange = { expandedFilterDropdown = !expandedFilterDropdown },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                val selectedLabel = when (selectedFilter) {
+                    "MY_REQUESTS" -> "Out of Office Notifications"
+                    "AWAY" -> "Currently Away"
+                    "PENDING" -> "Pending Approval"
+                    "RETURNED" -> "Returned"
+                    else -> "All Notifications"
                 }
 
-                // Compact Search Bar & Filter Dropdown Row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                OutlinedTextField(
+                    value = selectedLabel,
+                    onValueChange = {},
+                    readOnly = true,
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedFilterDropdown) },
+                    leadingIcon = { Icon(Icons.Default.FilterList, contentDescription = "Filter", tint = NavyPrimary, modifier = Modifier.size(18.dp)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        unfocusedContainerColor = Color.White,
+                        focusedContainerColor = Color.White,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        focusedBorderColor = NavyPrimary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .menuAnchor()
+                )
+
+                ExposedDropdownMenu(
+                    expanded = expandedFilterDropdown,
+                    onDismissRequest = { expandedFilterDropdown = false }
                 ) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search", fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search", tint = NavyPrimary, modifier = Modifier.size(18.dp)) },
-                        trailingIcon = {
-                            if (searchQuery.isNotBlank()) {
-                                IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(20.dp)) {
-                                    Icon(Icons.Default.Close, contentDescription = "Clear", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            unfocusedContainerColor = Color.White,
-                            focusedContainerColor = Color.White,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                            focusedBorderColor = NavyPrimary
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                    )
-
-                    ExposedDropdownMenuBox(
-                        expanded = expandedFilterDropdown,
-                        onExpandedChange = { expandedFilterDropdown = !expandedFilterDropdown }
-                    ) {
-                        val selectedLabel = when (selectedFilter) {
-                            "MY_REQUESTS" -> "Out of Office Notifications"
-                            "ACTIVE_PENDING" -> "Active & Pending"
-                            "AWAY" -> "Currently Away"
-                            "PENDING" -> "Pending Approval"
-                            "RETURNED" -> "Returned"
-                            else -> "All Notifications"
-                        }
-
-                        OutlinedTextField(
-                            value = selectedLabel,
-                            onValueChange = {},
-                            readOnly = true,
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedFilterDropdown) },
-                            leadingIcon = { Icon(Icons.Default.FilterList, contentDescription = "Filter", tint = NavyPrimary, modifier = Modifier.size(18.dp)) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                unfocusedContainerColor = Color.White,
-                                focusedContainerColor = Color.White,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                                focusedBorderColor = NavyPrimary
-                            ),
-                            modifier = Modifier
-                                .width(165.dp)
-                                .height(48.dp)
-                                .menuAnchor()
+                    val filterOptions = if (defaultFilter == "MY_REQUESTS" && isSupervisor) {
+                        listOf(
+                            "MY_REQUESTS" to "Out of Office Notifications",
+                            "AWAY" to "Currently Away",
+                            "PENDING" to "Pending Approval",
+                            "RETURNED" to "Returned",
+                            "ALL" to "All Notifications"
                         )
-
-                        ExposedDropdownMenu(
-                            expanded = expandedFilterDropdown,
-                            onDismissRequest = { expandedFilterDropdown = false }
-                        ) {
-                            val filterOptions = mutableListOf<Pair<String, String>>()
-                            if (isSupervisor) {
-                                filterOptions.add("MY_REQUESTS" to "Out of Office Notifications")
+                    } else {
+                        listOf(
+                            "AWAY" to "Currently Away",
+                            "PENDING" to "Pending Approval",
+                            "RETURNED" to "Returned",
+                            "ALL" to "All Notifications"
+                        )
+                    }
+                    filterOptions.forEach { (key, label) ->
+                        DropdownMenuItem(
+                            text = { Text(label, fontWeight = if (selectedFilter == key) FontWeight.Bold else FontWeight.Normal, fontSize = 13.sp) },
+                            onClick = {
+                                selectedFilter = key
+                                expandedFilterDropdown = false
                             }
-                            filterOptions.addAll(
-                                listOf(
-                                    "ACTIVE_PENDING" to "Active & Pending Requests",
-                                    "AWAY" to "Currently Away",
-                                    "PENDING" to "Pending Approval",
-                                    "RETURNED" to "Returned & Reported",
-                                    "ALL" to "All Notifications"
-                                )
-                            )
-                            filterOptions.forEach { (key, label) ->
-                                DropdownMenuItem(
-                                    text = { Text(label, fontWeight = if (selectedFilter == key) FontWeight.Bold else FontWeight.Normal, fontSize = 13.sp) },
-                                    onClick = {
-                                        selectedFilter = key
-                                        expandedFilterDropdown = false
-                                    }
-                                )
-                            }
-                        }
+                        )
                     }
                 }
+            }
+
+            // Search Bar Row
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search", fontSize = 13.sp) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search", tint = NavyPrimary, modifier = Modifier.size(18.dp)) },
+                trailingIcon = {
+                    if (searchQuery.isNotBlank()) {
+                        IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(20.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedContainerColor = Color.White,
+                    focusedContainerColor = Color.White,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                    focusedBorderColor = NavyPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            )
 
                 // Notifications List (Simplified WhatsApp / Gmail Feed Style)
-                Column(
+                PullToRefreshBox(
+                    isRefreshing = isRefreshing,
+                    onRefresh = { refreshData() },
                     modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .fillMaxWidth()
+                        .weight(1f)
                 ) {
-                    if (isRefreshing && filteredNotifications.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(40.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(color = NavyPrimary)
-                        }
-                    } else if (filteredNotifications.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (isInitialLoading && filteredNotifications.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(40.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(color = NavyPrimary)
+                            }
+                        } else if (filteredNotifications.isEmpty() && !isRefreshing) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -507,7 +511,10 @@ fun OutOfOfficeScreen(
                                 }
 
                                 // Action Buttons (Accept / Reject for Supervisor)
-                                if (isSupervisor && notification.unitHeadApprovalStatus == UnitHeadApprovalStatus.PENDING_UNIT_HEAD) {
+                                val isCreatedByMe = notification.staffMemberId == profile.staffId ||
+                                                    notification.officerName.equals(profile.fullName, ignoreCase = true)
+
+                                if (isSupervisor && !isCreatedByMe && notification.unitHeadApprovalStatus == UnitHeadApprovalStatus.PENDING_UNIT_HEAD) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()

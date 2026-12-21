@@ -109,8 +109,8 @@ type DecisionParam = 'accept' | 'reject' | null;
                   <th scope="row">Staff Name</th>
                   <td>
                     <strong>{{ item.officerName }}</strong>
-                    @if (item.officerRole) {
-                      <span> ({{ item.officerRole }})</span>
+                    @if (formatDesignation(item); as designation) {
+                      <span> ({{ designation }})</span>
                     }
                   </td>
                 </tr>
@@ -657,12 +657,27 @@ export class OutOfOfficeEmailAction implements OnInit {
     }
   }
 
+  formatDesignation(item: OutOfOfficeApiDto): string {
+    const raw = (item.officerRole ?? '').trim();
+    if (!raw) return '';
+    const roleCodes = new Set([
+      'STAFF_OFFICER',
+      'UNIT_HEAD',
+      'DEPARTMENT_HEAD',
+      'OVERALL_HEAD',
+      'ADMIN',
+      'SUPERVISOR',
+      'STAFF',
+    ]);
+    return roleCodes.has(raw.toUpperCase()) ? '' : raw;
+  }
+
   formatApprovalStatus(item: OutOfOfficeApiDto): string {
     if (item.unitHeadApprovalStatus === 'ACCEPTED') {
-      return `Accepted (${item.status})`;
+      return 'Accepted';
     }
     if (item.unitHeadApprovalStatus === 'REJECTED') {
-      return 'Rejected (Cancelled)';
+      return 'Rejected';
     }
     return item.status || 'Pending Review';
   }

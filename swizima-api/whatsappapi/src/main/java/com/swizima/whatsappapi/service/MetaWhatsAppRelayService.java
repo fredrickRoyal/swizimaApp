@@ -350,7 +350,15 @@ public class MetaWhatsAppRelayService {
         try {
             return postToMeta(digits, payload);
         } catch (IllegalStateException ex) {
-            if (ex.getMessage() != null && ex.getMessage().contains("132000")) {
+            String msg = ex.getMessage();
+            if (msg != null && msg.contains("132001")) {
+                if ("en_US".equalsIgnoreCase(resolvedLang) || "en_GB".equalsIgnoreCase(resolvedLang)) {
+                    log.warn("Template '{}' not found in '{}' (#132001); retrying with language 'en'",
+                            resolvedTemplate, resolvedLang);
+                    return sendTemplate(digits, resolvedTemplate, "en", parameters, headerParameters, buttonParameters);
+                }
+            }
+            if (msg != null && msg.contains("132000")) {
                 if ((headerParameters != null && !headerParameters.isEmpty())
                         || (buttonParameters != null && !buttonParameters.isEmpty())) {
                     log.warn("Template '{}' rejected header/button parameters (#132000); retrying with body-only parameters", resolvedTemplate);

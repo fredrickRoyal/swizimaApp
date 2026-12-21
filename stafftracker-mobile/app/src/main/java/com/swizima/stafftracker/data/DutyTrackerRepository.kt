@@ -9,59 +9,7 @@ import java.util.Locale
 
 object DutyTrackerRepository {
 
-    val duties = mutableStateListOf<DutyActivity>(
-        DutyActivity(
-            id = "duty_101",
-            date = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()),
-            officerName = "JOSEPH AGABA",
-            officerDesignation = "Field Operations Supervisor",
-            department = "Field Operations & Inspections",
-            dutyStation = "Headquarters, Kampala",
-            activityTitle = "Regional Vehicle Safety & Inspection Audit",
-            assignmentCategory = "Field Audit",
-            priority = PriorityLevel.HIGH,
-            progressPercent = 75,
-            status = DutyStatus.IN_PROGRESS,
-            outcomes = "Completed safety checks for 15 operational fleet vehicles. Identified 2 units requiring brake servicing.",
-            followUpAction = "Schedule preventive maintenance with Central Garage workshop.",
-            followUpOwner = "Sarah Namubiru",
-            followUpDueDate = "2025-03-08"
-        ),
-        DutyActivity(
-            id = "duty_102",
-            date = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()),
-            officerName = "JOSEPH AGABA",
-            officerDesignation = "Field Operations Supervisor",
-            department = "Field Operations & Inspections",
-            dutyStation = "Headquarters, Kampala",
-            activityTitle = "Lugogo Bypass Facility Access Verification",
-            assignmentCategory = "Site Compliance",
-            priority = PriorityLevel.MEDIUM,
-            progressPercent = 100,
-            status = DutyStatus.COMPLETED,
-            outcomes = "Verified gate logs, security badge scanning, and visitor registration logs.",
-            followUpAction = "Submit monthly access security report to commandant.",
-            followUpOwner = "JOSEPH AGABA",
-            followUpDueDate = "2025-03-02"
-        ),
-        DutyActivity(
-            id = "duty_103",
-            date = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()),
-            officerName = "JOSEPH AGABA",
-            officerDesignation = "Field Operations Supervisor",
-            department = "Field Operations & Inspections",
-            dutyStation = "Headquarters, Kampala",
-            activityTitle = "OBD-II Diagnostic Review on Patrol Units",
-            assignmentCategory = "Technical Repair",
-            priority = PriorityLevel.HIGH,
-            progressPercent = 40,
-            status = DutyStatus.BLOCKED,
-            outcomes = "Engine diagnostic scan revealed sensor malfunction on Unit UBN778N.",
-            followUpAction = "Procure replacement oxygen sensor from authorized distributor.",
-            followUpOwner = "Logistics Unit",
-            followUpDueDate = "2025-03-10"
-        )
-    )
+    val duties = mutableStateListOf<DutyActivity>()
 
     suspend fun updateDutyProgress(
         dutyId: String,
@@ -91,10 +39,10 @@ object DutyTrackerRepository {
         followUpAction: String,
         followUpOwner: String,
         followUpDueDate: String,
-        officerName: String = "JOSEPH AGABA",
-        officerDesignation: String = "Field Operations Supervisor",
-        department: String = "Field Operations & Inspections",
-        dutyStation: String = "Headquarters, Kampala"
+        officerName: String = "",
+        officerDesignation: String = "",
+        department: String = "",
+        dutyStation: String = ""
     ): Boolean = withContext(Dispatchers.IO) {
         val nowDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
 

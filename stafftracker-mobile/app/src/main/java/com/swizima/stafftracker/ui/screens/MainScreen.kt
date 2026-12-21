@@ -107,7 +107,7 @@ fun MainScreen(
                     )
                     1 -> OutOfOfficeScreen(
                         profile = profile,
-                        defaultFilter = "ACTIVE_PENDING",
+                        defaultFilter = "PENDING",
                         onNavigateToCreate = onNavigateToCreateOutOfOffice,
                         onNavigateToDetails = onNavigateToDetails,
                         onNavigateToReportBack = onNavigateToReportBack,
@@ -119,7 +119,7 @@ fun MainScreen(
                 when (selectedTab) {
                     0 -> OutOfOfficeScreen(
                         profile = profile,
-                        defaultFilter = "ACTIVE_PENDING",
+                        defaultFilter = "PENDING",
                         onNavigateToCreate = onNavigateToCreateOutOfOffice,
                         onNavigateToDetails = onNavigateToDetails,
                         onNavigateToReportBack = onNavigateToReportBack,

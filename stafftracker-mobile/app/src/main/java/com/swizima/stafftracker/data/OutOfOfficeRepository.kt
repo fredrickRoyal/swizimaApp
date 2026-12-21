@@ -15,12 +15,18 @@ object OutOfOfficeRepository {
     val notifications = mutableStateListOf<OutOfOfficeNotification>()
 
     suspend fun refreshFromApi(
-        role: String = "STAFF_OFFICER",
+        role: String = "",
         staffMemberId: String = "",
         officerName: String = "",
         callerEmail: String = "",
         callerPhone: String = ""
     ): Boolean = withContext(Dispatchers.IO) {
+        if (staffMemberId.isBlank() && officerName.isBlank() && callerEmail.isBlank() && callerPhone.isBlank()) {
+            withContext(Dispatchers.Main) {
+                notifications.clear()
+            }
+            return@withContext false
+        }
         val result = ApiClient.fetchOutOfOfficeNotifications(
             role = role,
             staffMemberId = staffMemberId,
@@ -68,6 +74,14 @@ object OutOfOfficeRepository {
         val nowStr = SimpleDateFormat("yyyy-MM-dd hh:mm a", Locale.getDefault()).format(Date())
         val refNum = "OOO-${SimpleDateFormat("yyyy", Locale.getDefault()).format(Date())}-${(1000..9999).random()}"
 
+        val isHead = officerRole.equals("DEPARTMENT_HEAD", ignoreCase = true) ||
+                officerRole.equals("UNIT_HEAD", ignoreCase = true) ||
+                officerRole.equals("OVERALL_HEAD", ignoreCase = true) ||
+                officerRole.equals("DEPARTMENT_UNIT_HEAD", ignoreCase = true)
+
+        val initialStatus = if (isHead) OutOfOfficeStatus.ACTIVE_AWAY else OutOfOfficeStatus.PENDING_APPROVAL
+        val initialApproval = if (isHead) UnitHeadApprovalStatus.NOT_REQUIRED else UnitHeadApprovalStatus.PENDING_UNIT_HEAD
+
         val newRecord = OutOfOfficeNotification(
             id = "ooo_${System.currentTimeMillis()}",
             referenceNumber = refNum,
@@ -91,12 +105,12 @@ object OutOfOfficeRepository {
             attendingOfficers = attendingOfficers,
             actingOfficer = actingOfficer,
             contactPhone = contactPhone,
-            status = OutOfOfficeStatus.PENDING_APPROVAL,
-            unitHeadSupervisorId = unitHeadSupervisorId,
-            unitHeadName = unitHeadName ?: "",
-            unitHeadEmail = unitHeadEmail,
-            unitHeadPhone = unitHeadPhone,
-            unitHeadApprovalStatus = UnitHeadApprovalStatus.PENDING_UNIT_HEAD,
+            status = initialStatus,
+            unitHeadSupervisorId = if (isHead) null else unitHeadSupervisorId,
+            unitHeadName = if (isHead) null else (unitHeadName ?: ""),
+            unitHeadEmail = if (isHead) null else unitHeadEmail,
+            unitHeadPhone = if (isHead) null else unitHeadPhone,
+            unitHeadApprovalStatus = initialApproval,
             unitHeadComment = null,
             reportBack = null,
             createdAt = nowStr
@@ -104,10 +118,10 @@ object OutOfOfficeRepository {
 
         // API creation
         val apiResult = ApiClient.createOutOfOfficeNotification(newRecord)
-        val finalRecord = apiResult.getOrDefault(newRecord)
-
-        withContext(Dispatchers.Main) {
-            notifications.add(0, finalRecord)
+        apiResult.onSuccess { finalRecord ->
+            withContext(Dispatchers.Main) {
+                notifications.add(0, finalRecord)
+            }
         }
 
         apiResult
@@ -167,9 +181,16 @@ object OutOfOfficeRepository {
         reviewedBy: String,
         comment: String = ""
     ): Result<Boolean> = withContext(Dispatchers.IO) {
+        val index = notifications.indexOfFirst { it.id == notificationId }
+        if (index != -1) {
+            val notif = notifications[index]
+            if (notif.officerName.equals(reviewedBy, ignoreCase = true) || notif.staffMemberId == reviewedBy) {
+                return@withContext Result.failure(Exception("You cannot accept or reject your own out-of-office notification."))
+            }
+        }
+
         val apiResult = ApiClient.submitUnitHeadDecisionApi(notificationId, decision, reviewedBy, comment)
 
-        val index = notifications.indexOfFirst { it.id == notificationId }
         if (index != -1) {
             val updatedStatus = if (decision == "ACCEPTED") UnitHeadApprovalStatus.ACCEPTED else UnitHeadApprovalStatus.REJECTED
             val updatedNotif = notifications[index].copy(

@@ -47,6 +47,28 @@ data class DesignationInfo(
     val createdAt: String? = null
 )
 
+data class LookupOption(
+    val id: String,
+    val code: String,
+    val name: String
+)
+
+data class StaffRegistrationRequest(
+    val surname: String,
+    val lastName: String,
+    val email: String,
+    val alternativeEmail: String? = null,
+    val phone: String,
+    val alternativePhone: String? = null,
+    val designation: String,
+    val designationId: String? = null,
+    val department: String,
+    val departmentId: String? = null,
+    val dutyStation: String,
+    val dutyStationId: String? = null,
+    val status: String = "ACTIVE"
+)
+
 object ApiClient {
 
     private const val TAG = "StaffTrackApiClient"
@@ -118,6 +140,9 @@ object ApiClient {
                     val errMsg = extractJsonError(responseStr, statusCode)
                     lastException = Exception(errMsg)
                     Log.w(TAG, "HTTP $statusCode error from $fullUrl: $errMsg")
+                    if (statusCode in 400..499 && statusCode != 404) {
+                        throw lastException!!
+                    }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Failed connection to $fullUrl: ${e.message}")
@@ -165,8 +190,7 @@ object ApiClient {
                 otpReference = json.optString("otpReference", "REF-${System.currentTimeMillis() % 100000}"),
                 identifier = json.optString("identifier", identifier),
                 maskedIdentifier = json.optString("maskedIdentifier", identifier),
-                loginMode = json.optString("loginMode", loginMode),
-                mockCode = null
+                loginMode = json.optString("loginMode", loginMode)
             )
             Result.success(challenge)
         } catch (e: Exception) {
@@ -190,10 +214,16 @@ object ApiClient {
             val response = makeHttpRequest("auth/verify-otp", "POST", payload.toString())
             val json = JSONObject(response)
 
+            val staffId = json.optString("staffId", json.optString("id", "")).trim()
+            val fullName = json.optString("fullName", "").trim()
+            if (staffId.isBlank() || fullName.isBlank()) {
+                return@withContext Result.failure(Exception("User details not found in server response. Please sign in again."))
+            }
+
             val desig = when {
                 json.has("designation") && !json.isNull("designation") && json.getString("designation").isNotBlank() -> json.getString("designation")
                 json.has("officerRole") && !json.isNull("officerRole") && json.getString("officerRole").isNotBlank() -> json.getString("officerRole")
-                else -> "Officer"
+                else -> ""
             }
 
             val sysRole = when {
@@ -202,8 +232,8 @@ object ApiClient {
             }
 
             val profile = StaffProfile(
-                staffId = json.optString("staffId", json.optString("id", "")),
-                fullName = json.optString("fullName", ""),
+                staffId = staffId,
+                fullName = fullName,
                 email = json.optString("email", if (identifier.contains("@")) identifier else ""),
                 phone = json.optString("phone", if (!identifier.contains("@")) identifier else ""),
                 position = desig,
@@ -307,6 +337,79 @@ object ApiClient {
             Result.success(list)
         } catch (e: Exception) {
             Log.e(TAG, "fetchDesignations error: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    // ---------- Departments & Duty Stations APIs ----------
+
+    private suspend fun fetchLookupOptions(endpoint: String): Result<List<LookupOption>> = withContext(Dispatchers.IO) {
+        try {
+            val response = makeHttpRequest(endpoint, "GET")
+            val array = JSONArray(response)
+            val list = mutableListOf<LookupOption>()
+            for (i in 0 until array.length()) {
+                val obj = array.getJSONObject(i)
+                val name = obj.optString("name", "").trim()
+                if (name.isNotEmpty()) {
+                    list.add(
+                        LookupOption(
+                            id = obj.optString("id", ""),
+                            code = obj.optString("code", ""),
+                            name = name
+                        )
+                    )
+                }
+            }
+            Result.success(list)
+        } catch (e: Exception) {
+            Log.e(TAG, "fetchLookupOptions($endpoint) error: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchDepartments(): Result<List<LookupOption>> = fetchLookupOptions("departments/all")
+
+    suspend fun fetchDutyStations(): Result<List<LookupOption>> = fetchLookupOptions("duty-stations/all")
+
+    // ---------- Staff Self-Registration API ----------
+
+    suspend fun registerStaff(request: StaffRegistrationRequest): Result<StaffMemberInfo> = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().apply {
+                put("surname", request.surname.trim())
+                put("lastName", request.lastName.trim())
+                put("designation", request.designation.trim())
+                if (!request.designationId.isNullOrBlank()) put("designationId", request.designationId.trim())
+                put("email", request.email.trim().lowercase())
+                if (!request.alternativeEmail.isNullOrBlank()) put("alternativeEmail", request.alternativeEmail.trim().lowercase())
+                put("phone", request.phone.trim())
+                if (!request.alternativePhone.isNullOrBlank()) put("alternativePhone", request.alternativePhone.trim())
+                put("department", request.department.trim())
+                if (!request.departmentId.isNullOrBlank()) put("departmentId", request.departmentId.trim())
+                put("dutyStation", request.dutyStation.trim())
+                if (!request.dutyStationId.isNullOrBlank()) put("dutyStationId", request.dutyStationId.trim())
+                put("status", request.status)
+            }
+
+            val response = makeHttpRequest("staff", "POST", payload.toString())
+            val obj = JSONObject(response)
+            val surname = obj.optString("surname", request.surname.trim())
+            val lastName = obj.optString("lastName", request.lastName.trim())
+            val fullName = obj.optString("fullName", "$surname $lastName".trim())
+            Result.success(
+                StaffMemberInfo(
+                    id = obj.optString("id", ""),
+                    surname = surname,
+                    lastName = lastName,
+                    fullName = fullName,
+                    designation = obj.optString("designation", request.designation.trim()),
+                    department = obj.optString("department", request.department.trim()),
+                    dutyStation = obj.optString("dutyStation", request.dutyStation.trim())
+                )
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "registerStaff error: ${e.message}")
             Result.failure(e)
         }
     }
@@ -441,12 +544,12 @@ object ApiClient {
                 list.add(
                     OutOfOfficeNotification(
                         id = obj.optString("id"),
-                        referenceNumber = obj.optString("referenceNumber", "OOO-2026-${i + 100}"),
+                        referenceNumber = obj.optString("referenceNumber", ""),
                         staffMemberId = obj.optString("staffMemberId", staffMemberId),
                         officerName = obj.optString("officerName", officerName),
-                        officerRole = obj.optString("officerRole", "Principal Officer"),
-                        department = obj.optString("department", "Department of Refugees"),
-                        dutyStation = obj.optString("dutyStation", "DOR-Kampala"),
+                        officerRole = obj.optString("officerRole", ""),
+                        department = obj.optString("department", ""),
+                        dutyStation = obj.optString("dutyStation", ""),
                         engagementType = engagementType,
                         customEngagementType = customEngagementType,
                         destination = obj.optString("destination", ""),
@@ -463,7 +566,7 @@ object ApiClient {
                         contactPhone = obj.optString("contactPhone", ""),
                         status = status,
                         unitHeadSupervisorId = if (obj.has("unitHeadSupervisorId") && !obj.isNull("unitHeadSupervisorId")) obj.getString("unitHeadSupervisorId") else null,
-                        unitHeadName = obj.optString("unitHeadName", "Unit Head"),
+                        unitHeadName = if (obj.has("unitHeadName") && !obj.isNull("unitHeadName")) obj.optString("unitHeadName", "") else null,
                         unitHeadEmail = if (obj.has("unitHeadEmail") && !obj.isNull("unitHeadEmail")) obj.getString("unitHeadEmail") else null,
                         unitHeadPhone = if (obj.has("unitHeadPhone") && !obj.isNull("unitHeadPhone")) obj.getString("unitHeadPhone") else null,
                         unitHeadApprovalStatus = unitHeadStatus,
@@ -579,7 +682,7 @@ object ApiClient {
             val notification = OutOfOfficeNotification(
                 id = obj.optString("id", id),
                 referenceNumber = obj.optString("referenceNumber", ""),
-                staffMemberId = obj.optString("staffMemberId"),
+                staffMemberId = if (obj.has("staffMemberId") && !obj.isNull("staffMemberId")) obj.getString("staffMemberId") else null,
                 officerName = obj.optString("officerName", ""),
                 officerRole = obj.optString("officerRole", ""),
                 department = obj.optString("department", ""),
@@ -600,7 +703,7 @@ object ApiClient {
                 contactPhone = obj.optString("contactPhone", ""),
                 status = status,
                 unitHeadSupervisorId = if (obj.has("unitHeadSupervisorId") && !obj.isNull("unitHeadSupervisorId")) obj.getString("unitHeadSupervisorId") else null,
-                unitHeadName = obj.optString("unitHeadName", "Unit Head"),
+                unitHeadName = if (obj.has("unitHeadName") && !obj.isNull("unitHeadName")) obj.optString("unitHeadName", "") else null,
                 unitHeadEmail = if (obj.has("unitHeadEmail") && !obj.isNull("unitHeadEmail")) obj.getString("unitHeadEmail") else null,
                 unitHeadPhone = if (obj.has("unitHeadPhone") && !obj.isNull("unitHeadPhone")) obj.getString("unitHeadPhone") else null,
                 unitHeadApprovalStatus = unitHeadStatus,
@@ -705,6 +808,7 @@ object ApiClient {
                 if (!dto.staffMemberId.isNullOrBlank()) put("staffMemberId", dto.staffMemberId)
                 put("officerName", dto.officerName)
                 put("officerRole", dto.officerRole)
+                put("submitterRole", dto.officerRole)
                 put("department", dto.department)
                 put("dutyStation", dto.dutyStation)
                 put("engagementType", dto.engagementType.name)

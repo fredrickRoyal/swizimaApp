@@ -1,5 +1,6 @@
 package com.swizima.stafftracker.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -30,9 +32,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -57,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import com.swizima.stafftracker.R
 import com.swizima.stafftracker.data.ApiConfig
 import com.swizima.stafftracker.data.AuthRepository
+import com.swizima.stafftracker.data.InputValidation
 import com.swizima.stafftracker.data.OtpChallengeInfo
 import com.swizima.stafftracker.data.StaffProfile
 import com.swizima.stafftracker.ui.theme.EmeraldGreen
@@ -67,12 +72,14 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun LoginScreen(
-    onLoginSuccess: (StaffProfile) -> Unit
+    initialEmail: String = "",
+    onLoginSuccess: (StaffProfile) -> Unit,
+    onNavigateToRegister: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var emailInput by remember { mutableStateOf("") }
+    var emailInput by remember(initialEmail) { mutableStateOf(initialEmail) }
     var challengeInfo by remember { mutableStateOf<OtpChallengeInfo?>(null) }
     var otpInput by remember { mutableStateOf("") }
 
@@ -285,10 +292,14 @@ fun LoginScreen(
                         // Step 1: Email Address Input
                         OutlinedTextField(
                             value = emailInput,
-                            onValueChange = { emailInput = it },
+                            onValueChange = { emailInput = it.trim() },
                             label = { Text("Email Address *") },
                             placeholder = { Text("name@organisation.go.ug") },
                             leadingIcon = { Icon(Icons.Default.Email, contentDescription = null, tint = NavyPrimary) },
+                            isError = emailInput.isNotEmpty() && !InputValidation.isValidEmail(emailInput),
+                            supportingText = if (emailInput.isNotEmpty() && !InputValidation.isValidEmail(emailInput)) {
+                                { Text("Enter a valid email address") }
+                            } else null,
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                             shape = RoundedCornerShape(12.dp),
@@ -301,18 +312,24 @@ fun LoginScreen(
 
                         Button(
                             onClick = {
-                                val target = emailInput.trim()
-                                if (target.isBlank()) {
-                                    errorMessage = "Please enter your email address"
+                                val target = InputValidation.normalizeEmail(emailInput)
+                                emailInput = target
+                                if (!InputValidation.isValidEmail(target)) {
+                                    errorMessage = "Please enter a valid email address"
                                     return@Button
                                 }
                                 isLoading = true
                                 errorMessage = null
                                 scope.launch {
-                                    val challenge = AuthRepository.requestOtp(target, "email")
-                                    isLoading = false
-                                    challengeInfo = challenge
-                                    otpInput = ""
+                                    try {
+                                        val challenge = AuthRepository.requestOtp(target, "email")
+                                        challengeInfo = challenge
+                                        otpInput = ""
+                                    } catch (e: Exception) {
+                                        errorMessage = e.message ?: "Failed to request verification code."
+                                    } finally {
+                                        isLoading = false
+                                    }
                                 }
                             },
                             enabled = !isLoading,
@@ -325,6 +342,43 @@ fun LoginScreen(
                             Text(if (isLoading) "Sending Code..." else "Send Verification Code", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                             Spacer(modifier = Modifier.width(8.dp))
                             Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            HorizontalDivider(
+                                modifier = Modifier.weight(1f),
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+                            Text(
+                                text = "OR",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.weight(1f),
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = onNavigateToRegister,
+                            enabled = !isLoading,
+                            border = BorderStroke(1.dp, NavyPrimary.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp), tint = NavyPrimary)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Register / Sign Up", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = NavyPrimary)
                         }
 
                     } else {
@@ -359,17 +413,29 @@ fun LoginScreen(
 
                         Button(
                             onClick = {
-                                if (otpInput.length < 4) {
+                                val cleanOtp = otpInput.trim()
+                                otpInput = cleanOtp
+                                if (cleanOtp.length < 4) {
                                     errorMessage = "Please enter the 6-digit verification code"
                                     return@Button
                                 }
                                 isLoading = true
                                 errorMessage = null
                                 scope.launch {
-                                    val profile = AuthRepository.verifyOtp(challenge, otpInput)
-                                    AuthRepository.saveSession(ctx, profile)
-                                    isLoading = false
-                                    onLoginSuccess(profile)
+                                    try {
+                                        val profile = AuthRepository.verifyOtp(challenge, cleanOtp)
+                                        if (!AuthRepository.isValidProfile(profile)) {
+                                            AuthRepository.clearSession(ctx)
+                                            errorMessage = "Logged-in user details could not be loaded. Please sign in again."
+                                        } else {
+                                            AuthRepository.saveSession(ctx, profile)
+                                            onLoginSuccess(profile)
+                                        }
+                                    } catch (e: Exception) {
+                                        errorMessage = e.message ?: "Verification failed. Please try again."
+                                    } finally {
+                                        isLoading = false
+                                    }
                                 }
                             },
                             enabled = !isLoading && otpInput.isNotBlank(),

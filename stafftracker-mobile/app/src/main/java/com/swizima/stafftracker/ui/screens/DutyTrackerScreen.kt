@@ -348,8 +348,8 @@ fun CreateDutyDialog(
     var expandedStatusDropdown by remember { mutableStateOf(false) }
     var outcomes by remember { mutableStateOf("") }
     var followUpAction by remember { mutableStateOf("") }
-    var followUpOwner by remember { mutableStateOf("JOSEPH AGABA") }
-    var followUpDueDate by remember { mutableStateOf("2025-03-12") }
+    var followUpOwner by remember { mutableStateOf("") }
+    var followUpDueDate by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,

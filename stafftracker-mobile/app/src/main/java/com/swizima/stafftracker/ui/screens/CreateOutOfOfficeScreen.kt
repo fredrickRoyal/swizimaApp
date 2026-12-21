@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import com.swizima.stafftracker.data.ApiClient
 import com.swizima.stafftracker.data.AttendingOfficer
 import com.swizima.stafftracker.data.EngagementType
+import com.swizima.stafftracker.data.InputValidation
 import com.swizima.stafftracker.data.OutOfOfficeRepository
 import com.swizima.stafftracker.data.StaffMemberInfo
 import com.swizima.stafftracker.data.StaffProfile
@@ -135,7 +136,9 @@ fun CreateOutOfOfficeScreen(
     val coAttendingDropdownStates = remember { mutableStateListOf<Boolean>() }
 
     var actingOfficer by remember { mutableStateOf("") }
-    var contactPhone by remember { mutableStateOf(profile.phone) }
+    val initialPhoneSplit = remember(profile.phone) { InputValidation.splitPhoneAndCountry(profile.phone) }
+    var contactPhoneCountry by remember(profile.phone) { mutableStateOf(initialPhoneSplit.first) }
+    var contactPhoneLocal by remember(profile.phone) { mutableStateOf(initialPhoneSplit.second) }
 
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showConfirmSubmitDialog by remember { mutableStateOf(false) }
@@ -143,21 +146,29 @@ fun CreateOutOfOfficeScreen(
     var submissionErrorMessage by remember { mutableStateOf<String?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
 
+    val isDeptOrUnitHead = profile.role.equals("DEPARTMENT_HEAD", ignoreCase = true) ||
+            profile.role.equals("UNIT_HEAD", ignoreCase = true) ||
+            profile.role.equals("OVERALL_HEAD", ignoreCase = true) ||
+            profile.role.equals("DEPARTMENT_UNIT_HEAD", ignoreCase = true)
+
     val isStep1Valid = destination.isNotBlank() &&
             hostOrg.isNotBlank() &&
             startDate.isNotBlank() &&
             endDate.isNotBlank() &&
-            selectedSupervisor != null &&
+            (selectedSupervisor != null || isDeptOrUnitHead) &&
             (engagementType != EngagementType.OTHER || customEngagementType.isNotBlank())
 
+    val isContactPhoneValid = contactPhoneLocal.isBlank() ||
+            InputValidation.validatePhoneNumber(contactPhoneCountry, contactPhoneLocal.trim()) == null
+
     val isStep2Valid = purposeItems.any { it.isNotBlank() } &&
-            (!attendingWithOthers || (coAttendingOfficers.isNotEmpty() && coAttendingOfficers.all { it.name.isNotBlank() }))
+            (!attendingWithOthers || (coAttendingOfficers.isNotEmpty() && coAttendingOfficers.all { it.name.isNotBlank() })) &&
+            isContactPhoneValid
 
     LaunchedEffect(Unit) {
         ApiClient.fetchSupervisors().onSuccess { allSupervisors ->
             val activeSupervisors = allSupervisors.filter { it.status.equals("ACTIVE", ignoreCase = true) }
             val isStaffOfficer = profile.role.equals("STAFF_OFFICER", ignoreCase = true) || profile.role.equals("OFFICER", ignoreCase = true)
-            val isDeptOrUnitHead = profile.role.equals("DEPARTMENT_HEAD", ignoreCase = true) || profile.role.equals("UNIT_HEAD", ignoreCase = true)
             
             supervisorsList = when {
                 isStaffOfficer -> activeSupervisors.filter { it.category.equals("UNIT_HEAD", ignoreCase = true) }
@@ -203,7 +214,20 @@ fun CreateOutOfOfficeScreen(
         val isoStartTime = if (startDate == endDate && !timeNotApplicable) normalizeToIsoTime(startTime) else null
         val isoEndTime = if (startDate == endDate && !timeNotApplicable) normalizeToIsoTime(expectedReturnTime) else null
 
-        val sup = selectedSupervisor ?: return
+        val sup = selectedSupervisor
+        if (!isDeptOrUnitHead && sup == null) return
+
+        val trimmedContactPhone = contactPhoneLocal.trim()
+        if (trimmedContactPhone.isNotEmpty()) {
+            val phoneError = InputValidation.validatePhoneNumber(contactPhoneCountry, trimmedContactPhone)
+            if (phoneError != null) {
+                errorMessage = "Emergency contact phone: $phoneError"
+                return
+            }
+        }
+        val formattedContactPhone = if (trimmedContactPhone.isNotEmpty()) {
+            InputValidation.formatPhoneNumber(contactPhoneCountry.dial, trimmedContactPhone)
+        } else ""
 
         isSubmitting = true
         submissionErrorMessage = null
@@ -224,14 +248,14 @@ fun CreateOutOfOfficeScreen(
                 purposeList = purposeItems.filter { it.isNotBlank() },
                 attendingWithOthers = attendingWithOthers,
                 attendingOfficers = coAttendingOfficers,
-                actingOfficer = actingOfficer,
-                contactPhone = contactPhone,
-                unitHeadSupervisorId = sup.id,
-                unitHeadName = sup.name,
-                unitHeadEmail = sup.email,
-                unitHeadPhone = sup.phone,
+                actingOfficer = actingOfficer.trim(),
+                contactPhone = formattedContactPhone,
+                unitHeadSupervisorId = if (isDeptOrUnitHead) null else sup?.id,
+                unitHeadName = if (isDeptOrUnitHead) null else sup?.name,
+                unitHeadEmail = if (isDeptOrUnitHead) null else sup?.email,
+                unitHeadPhone = if (isDeptOrUnitHead) null else sup?.phone,
                 officerName = profile.fullName,
-                officerRole = profile.position,
+                officerRole = profile.role,
                 department = profile.department,
                 dutyStation = "DOR-Kampala"
             )
@@ -548,40 +572,55 @@ fun CreateOutOfOfficeScreen(
                                 )
                             }
 
-                            // Supervisor Dropdown
-                            ExposedDropdownMenuBox(
-                                expanded = expandedSupervisorDropdown,
-                                onExpandedChange = { expandedSupervisorDropdown = !expandedSupervisorDropdown }
-                            ) {
-                                OutlinedTextField(
-                                    value = selectedSupervisor?.name ?: "-- Select your Unit Head/supervisor --",
-                                    onValueChange = {},
-                                    readOnly = true,
-                                    label = { Text("Unit Head / Supervisor *") },
-                                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedSupervisorDropdown) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .menuAnchor(),
-                                    shape = RoundedCornerShape(12.dp)
-                                )
-                                ExposedDropdownMenu(
-                                    expanded = expandedSupervisorDropdown,
-                                    onDismissRequest = { expandedSupervisorDropdown = false }
+                            // Supervisor Dropdown or Auto-Approval Notice
+                            if (isDeptOrUnitHead) {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E9)),
+                                    shape = RoundedCornerShape(12.dp),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                                 ) {
-                                    if (supervisorsList.isEmpty()) {
-                                        DropdownMenuItem(
-                                            text = { Text("No supervisors available") },
-                                            onClick = { expandedSupervisorDropdown = false }
-                                        )
-                                    } else {
-                                        supervisorsList.forEach { sup ->
+                                    Column(modifier = Modifier.padding(14.dp)) {
+                                        Text("Unit Head Auto-Approval Enabled", fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32), fontSize = 14.sp)
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text("As a Unit Head / Supervisor, your notification is auto-approved and will show as Currently Away.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF1B5E20))
+                                    }
+                                }
+                            } else {
+                                ExposedDropdownMenuBox(
+                                    expanded = expandedSupervisorDropdown,
+                                    onExpandedChange = { expandedSupervisorDropdown = !expandedSupervisorDropdown }
+                                ) {
+                                    OutlinedTextField(
+                                        value = selectedSupervisor?.name ?: "-- Select your Unit Head/supervisor --",
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = { Text("Unit Head / Supervisor *") },
+                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedSupervisorDropdown) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .menuAnchor(),
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    ExposedDropdownMenu(
+                                        expanded = expandedSupervisorDropdown,
+                                        onDismissRequest = { expandedSupervisorDropdown = false }
+                                    ) {
+                                        if (supervisorsList.isEmpty()) {
                                             DropdownMenuItem(
-                                                text = { Text("${sup.name} ${if (!sup.department.isNullOrBlank()) "(${sup.department})" else ""}") },
-                                                onClick = {
-                                                    selectedSupervisor = sup
-                                                    expandedSupervisorDropdown = false
-                                                }
+                                                text = { Text("No supervisors available") },
+                                                onClick = { expandedSupervisorDropdown = false }
                                             )
+                                        } else {
+                                            supervisorsList.forEach { sup ->
+                                                DropdownMenuItem(
+                                                    text = { Text("${sup.name} ${if (!sup.department.isNullOrBlank()) "(${sup.department})" else ""}") },
+                                                    onClick = {
+                                                        selectedSupervisor = sup
+                                                        expandedSupervisorDropdown = false
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1038,13 +1077,13 @@ fun CreateOutOfOfficeScreen(
                                 modifier = Modifier.fillMaxWidth()
                             )
 
-                            OutlinedTextField(
-                                value = contactPhone,
-                                onValueChange = { contactPhone = it },
-                                label = { Text("Emergency Contact Phone") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
+                            PhoneWithCountryRow(
+                                label = "Emergency Contact Phone",
+                                placeholder = "700 000 000",
+                                selectedCountry = contactPhoneCountry,
+                                onCountrySelected = { contactPhoneCountry = it },
+                                localNumber = contactPhoneLocal,
+                                onLocalNumberChange = { contactPhoneLocal = it }
                             )
                         }
                     }

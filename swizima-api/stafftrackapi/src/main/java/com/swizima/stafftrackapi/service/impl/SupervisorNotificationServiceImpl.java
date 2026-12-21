@@ -114,6 +114,15 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
     @Value("${app.whatsapp.meta.unit-head-template-name:staff_ooo_unit_head_review}")
     private String unitHeadTemplateName;
 
+    @Value("${app.whatsapp.meta.overall-head-template-name:staff_ooo_overall_head}")
+    private String overallHeadTemplateName;
+
+    @Value("${app.whatsapp.meta.overall-head-language-code:en}")
+    private String overallHeadLanguageCode;
+
+    @Value("${app.whatsapp.meta.report-back-template-name:staff_ooo_back_to_office_report}")
+    private String reportBackTemplateName;
+
     @Value("${app.whatsapp.meta.language-code:en_US}")
     private String metaLanguageCode;
 
@@ -164,12 +173,18 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
         String eventType = isUnitHeadStage ? "OUT_OF_OFFICE_UNIT_HEAD_REVIEW" : "OUT_OF_OFFICE_CREATED";
         String refNo = notification.getReferenceNumber();
 
-        String waTemplate = isUnitHeadStage ? unitHeadTemplateName : metaTemplateName;
-        List<String> waHeaderParams = isUnitHeadStage ? List.of(safe(refNo)) : null;
-        List<String> waBodyParams = isUnitHeadStage ? buildUnitHeadTemplateBodyParams(notification) : null;
-        List<String> waButtonParams = isUnitHeadStage
-                ? List.of(notification.getId() + "/email-action?decision=accept", notification.getId() + "/reject")
-                : null;
+        String waTemplate = isUnitHeadStage ? unitHeadTemplateName : overallHeadTemplateName;
+        String recipientGreeting = isUnitHeadStage
+                ? (notification.getUnitHeadName() != null && !notification.getUnitHeadName().isBlank()
+                ? notification.getUnitHeadName().trim()
+                : "Sir")
+                : "Sir";
+        List<String> waHeaderParams = List.of(safe(refNo));
+        List<String> waBodyParams = buildTemplateBodyParams(notification, recipientGreeting);
+        List<String> waButtonParams = List.of(
+                notification.getId() + "/email-action?decision=accept",
+                notification.getId() + "/reject"
+        );
 
         // Dispatch Email and WhatsApp independently on separate async tasks
         CompletableFuture.runAsync(() -> {
@@ -229,7 +244,11 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                     pdfBytes,
                     pdfFilename,
                     "OUT_OF_OFFICE_ACCEPTED_BY_UNIT_HEAD",
-                    refNo
+                    refNo,
+                    overallHeadTemplateName,
+                    List.of(safe(refNo)),
+                    buildTemplateBodyParams(notification, "Sir"),
+                    List.of(notification.getId() + "/email-action?decision=accept", notification.getId() + "/reject")
             );
         });
     }
@@ -348,7 +367,11 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                     pdfBytes,
                     pdfFilename,
                     "REPORT_BACK_SUBMITTED",
-                    refNo
+                    refNo,
+                    reportBackTemplateName,
+                    List.of(safe(refNo)),
+                    buildReportBackTemplateBodyParams(notification, reportBack),
+                    List.of(notification.getId() + "/view-report")
             );
         });
     }
@@ -360,18 +383,21 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
         Supervisor dbSup = null;
 
         if (n.getUnitHeadSupervisorId() != null) {
-            dbSup = supervisorRepository
+            Supervisor rawSup = supervisorRepository
                     .findByIdAndRecordStatusNot(n.getUnitHeadSupervisorId(), RecordStatus.DELETED)
-                    .filter(s -> !"INACTIVE".equalsIgnoreCase(s.getStatus()))
                     .orElse(null);
-            if (dbSup != null) {
+            if (rawSup != null) {
+                if (isInactiveStatus(rawSup.getStatus())) {
+                    return null;
+                }
+                dbSup = rawSup;
                 name = firstNonBlank(name, dbSup.getName());
                 email = firstNonBlank(email, dbSup.getEmail());
                 phone = firstNonBlank(phone, dbSup.getPhone());
             } else {
                 UserAccount dbUser = userAccountRepository
                         .findByIdAndRecordStatusNot(n.getUnitHeadSupervisorId(), RecordStatus.DELETED)
-                        .filter(u -> !"SUSPENDED".equalsIgnoreCase(u.getStatus()))
+                        .filter(u -> !isInactiveStatus(u.getStatus()))
                         .orElse(null);
                 if (dbUser != null) {
                     name = firstNonBlank(name, dbUser.getFullName());
@@ -405,7 +431,7 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
             }
             if (email == null || email.isBlank() || phone == null || phone.isBlank()) {
                 for (UserAccount u : userAccountRepository.findAllByRecordStatusNotOrderByCreatedAtDesc(RecordStatus.DELETED)) {
-                    if (!"SUSPENDED".equalsIgnoreCase(u.getStatus())
+                    if (!isInactiveStatus(u.getStatus())
                             && u.getFullName() != null
                             && targetName.equalsIgnoreCase(u.getFullName().trim())) {
                         email = firstNonBlank(email, u.getEmail());
@@ -417,6 +443,9 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
         }
 
         if ((email == null || email.isBlank()) && (phone == null || phone.isBlank())) {
+            return null;
+        }
+        if (matchesInactiveSupervisor(email, phone)) {
             return null;
         }
         return Supervisor.builder()
@@ -518,12 +547,16 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                     .findByIdAndRecordStatusNot(n.getUnitHeadSupervisorId(), RecordStatus.DELETED)
                     .orElse(null);
             if (dbSup != null) {
+                if (isInactiveStatus(dbSup.getStatus())) {
+                    return null;
+                }
                 email = firstNonBlank(email, dbSup.getEmail());
                 phone = firstNonBlank(phone, dbSup.getPhone());
                 reviewerName = firstNonBlank(reviewerName, dbSup.getName());
             } else {
                 UserAccount dbUser = userAccountRepository
                         .findByIdAndRecordStatusNot(n.getUnitHeadSupervisorId(), RecordStatus.DELETED)
+                        .filter(u -> !isInactiveStatus(u.getStatus()))
                         .orElse(null);
                 if (dbUser != null) {
                     email = firstNonBlank(email, dbUser.getEmail());
@@ -537,8 +570,9 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
             List<UserAccount> users = userAccountRepository
                     .findAllByRecordStatusNotOrderByCreatedAtDesc(RecordStatus.DELETED);
             for (UserAccount u : users) {
-                if ((u.getFullName() != null && reviewerName.equalsIgnoreCase(u.getFullName().trim()))
-                        || (u.getEmail() != null && reviewerName.equalsIgnoreCase(u.getEmail().trim()))) {
+                if (!isInactiveStatus(u.getStatus())
+                        && ((u.getFullName() != null && reviewerName.equalsIgnoreCase(u.getFullName().trim()))
+                        || (u.getEmail() != null && reviewerName.equalsIgnoreCase(u.getEmail().trim())))) {
                     email = firstNonBlank(email, u.getEmail());
                     phone = firstNonBlank(phone, u.getPhone());
                     break;
@@ -547,6 +581,9 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
         }
 
         if ((email == null || email.isBlank()) && (phone == null || phone.isBlank())) {
+            return null;
+        }
+        if (matchesInactiveSupervisor(email, phone)) {
             return null;
         }
 
@@ -588,13 +625,35 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                         .toList()
         );
 
+        List<Supervisor> allSupervisors = supervisorRepository
+                .findAllByRecordStatusNotOrderByCreatedAtDesc(RecordStatus.DELETED);
+        Set<String> inactiveEmails = new HashSet<>();
+        Set<String> inactivePhones = new HashSet<>();
+        for (Supervisor s : allSupervisors) {
+            if (isInactiveStatus(s.getStatus())) {
+                if (s.getEmail() != null && !s.getEmail().isBlank()) {
+                    inactiveEmails.add(s.getEmail().trim().toLowerCase(Locale.ROOT));
+                }
+                String normPhone = normalizeWhatsAppDigits(s.getPhone());
+                if (!normPhone.isEmpty()) {
+                    inactivePhones.add(normPhone);
+                }
+            }
+        }
+
         List<UserAccount> activeUsers = userAccountRepository
                 .findAllByRecordStatusNotOrderByCreatedAtDesc(RecordStatus.DELETED)
                 .stream()
-                .filter(u -> !"SUSPENDED".equalsIgnoreCase(u.getStatus()))
+                .filter(u -> !isInactiveStatus(u.getStatus()))
                 .toList();
 
         for (UserAccount u : activeUsers) {
+            String uEmail = u.getEmail() != null ? u.getEmail().trim().toLowerCase(Locale.ROOT) : "";
+            String uPhone = normalizeWhatsAppDigits(u.getPhone());
+            if ((!uEmail.isEmpty() && inactiveEmails.contains(uEmail))
+                    || (!uPhone.isEmpty() && inactivePhones.contains(uPhone))) {
+                continue;
+            }
             String role = u.getRole() != null ? u.getRole().trim() : "";
             boolean matches = ("OVERALL_HEAD".equalsIgnoreCase(targetCategory) && "OVERALL_HEAD".equalsIgnoreCase(role))
                     || ("UNIT_HEAD".equalsIgnoreCase(targetCategory)
@@ -625,8 +684,39 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
     private List<Supervisor> getActiveSupervisors() {
         return supervisorRepository.findAllByRecordStatusNotOrderByCreatedAtDesc(RecordStatus.DELETED)
                 .stream()
-                .filter(s -> !"INACTIVE".equalsIgnoreCase(s.getStatus()))
+                .filter(s -> !isInactiveStatus(s.getStatus()))
                 .toList();
+    }
+
+    private boolean isInactiveStatus(String status) {
+        if (status == null || status.isBlank()) {
+            return false;
+        }
+        String upper = status.trim().toUpperCase(Locale.ROOT);
+        return "INACTIVE".equals(upper)
+                || "SUSPENDED".equals(upper)
+                || "DISABLED".equals(upper);
+    }
+
+    private boolean matchesInactiveSupervisor(String email, String phone) {
+        String normEmail = email != null ? email.trim().toLowerCase(Locale.ROOT) : "";
+        String normPhone = normalizeWhatsAppDigits(phone);
+        if (normEmail.isEmpty() && normPhone.isEmpty()) {
+            return false;
+        }
+        for (Supervisor s : supervisorRepository.findAllByRecordStatusNotOrderByCreatedAtDesc(RecordStatus.DELETED)) {
+            if (!isInactiveStatus(s.getStatus())) {
+                continue;
+            }
+            if (!normEmail.isEmpty() && s.getEmail() != null
+                    && normEmail.equalsIgnoreCase(s.getEmail().trim())) {
+                return true;
+            }
+            if (!normPhone.isEmpty() && normPhone.equals(normalizeWhatsAppDigits(s.getPhone()))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void dispatchToAllSupervisors(List<Supervisor> supervisors,
@@ -637,6 +727,34 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                                           String pdfFilename,
                                           String eventType,
                                           String referenceNumber) {
+        dispatchToAllSupervisors(
+                supervisors,
+                emailSubject,
+                plainAndWhatsAppText,
+                emailHtml,
+                pdfAttachmentBytes,
+                pdfFilename,
+                eventType,
+                referenceNumber,
+                metaTemplateName,
+                null,
+                null,
+                null
+        );
+    }
+
+    private void dispatchToAllSupervisors(List<Supervisor> supervisors,
+                                          String emailSubject,
+                                          String plainAndWhatsAppText,
+                                          String emailHtml,
+                                          byte[] pdfAttachmentBytes,
+                                          String pdfFilename,
+                                          String eventType,
+                                          String referenceNumber,
+                                          String whatsAppTemplateName,
+                                          List<String> headerParams,
+                                          List<String> bodyParams,
+                                          List<String> buttonParams) {
         log.info("Dispatching {} notifications for {} to {} active supervisor(s) via Email (with PDF '{}') & WhatsApp",
                 eventType, referenceNumber, supervisors.size(), pdfFilename);
 
@@ -656,10 +774,10 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 dispatchWhatsAppToSupervisors(
                         supervisors,
                         plainAndWhatsAppText,
-                        metaTemplateName,
-                        null,
-                        null,
-                        null,
+                        whatsAppTemplateName,
+                        headerParams,
+                        bodyParams,
+                        buttonParams,
                         eventType,
                         referenceNumber
                 )
@@ -681,6 +799,7 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
         }
         Set<String> sentEmails = new HashSet<>();
         for (Supervisor sup : supervisors) {
+            if (isInactiveStatus(sup.getStatus())) continue;
             if (sup.getEmail() == null || sup.getEmail().isBlank()) continue;
             String supLabel = sup.getName() != null && !sup.getName().isBlank()
                     ? sup.getName()
@@ -724,6 +843,10 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
             String supLabel = sup.getName() != null && !sup.getName().isBlank()
                     ? sup.getName()
                     : (sup.getEmail() != null && !sup.getEmail().isBlank() ? sup.getEmail() : "Supervisor");
+            if (isInactiveStatus(sup.getStatus())) {
+                log.info("Skipping WhatsApp notification for inactive supervisor {} ({})", supLabel, referenceNumber);
+                continue;
+            }
             if (sup.getPhone() == null || sup.getPhone().isBlank()) {
                 log.warn("Skipping WhatsApp notification for {} ({}) — no phone number configured",
                         supLabel, referenceNumber);
@@ -752,15 +875,16 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
         }
     }
 
-    private List<String> buildUnitHeadTemplateBodyParams(OutOfOfficeNotification n) {
-        String unitHead = n.getUnitHeadName() != null && !n.getUnitHeadName().isBlank()
-                ? n.getUnitHeadName().trim()
-                : "Unit Head";
+    private List<String> buildTemplateBodyParams(OutOfOfficeNotification n, String recipientTitle) {
+        String greeting = recipientTitle != null && !recipientTitle.isBlank()
+                ? recipientTitle.trim()
+                : "Supervisor";
+        String designation = resolveOfficerDesignation(n);
         return List.of(
-                safe(unitHead),
+                safe(greeting),
                 safe(n.getReferenceNumber()),
                 safe(n.getOfficerName()),
-                safe(n.getOfficerRole()),
+                safe(designation),
                 safe(n.getDepartment()),
                 safe(n.getDutyStation()),
                 safe(n.getDestination()),
@@ -770,6 +894,102 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 safe(n.getPurpose()),
                 safe(n.getContactPhone())
         );
+    }
+
+    private List<String> buildReportBackTemplateBodyParams(OutOfOfficeNotification n, OutOfOfficeReportBack rb) {
+        String actionsSummary = (rb.getManagementActions() != null && !rb.getManagementActions().isEmpty())
+                ? rb.getManagementActions().stream()
+                .map(a -> a.getFollowUpAction() + " (" + a.getResponsibleOfficer() + ")")
+                .collect(Collectors.joining("; "))
+                : "None recorded";
+        String returnDate = rb.getActualReturnDate() != null ? rb.getActualReturnDate().toString() : "N/A";
+        String designation = resolveOfficerDesignation(n);
+        return List.of(
+                sanitizeTemplateParam(safe(n.getOfficerName())),
+                sanitizeTemplateParam(safe(n.getReferenceNumber())),
+                sanitizeTemplateParam(safe(n.getOfficerName())),
+                sanitizeTemplateParam(safe(designation)),
+                sanitizeTemplateParam(safe(n.getDutyStation())),
+                sanitizeTemplateParam(safe(n.getDestination())),
+                sanitizeTemplateParam(safe(n.getHostOrganization())),
+                sanitizeTemplateParam(returnDate),
+                sanitizeTemplateParam(safe(rb.getStakeholdersMet())),
+                sanitizeTemplateParam(safe(rb.getOutstandingIssues())),
+                sanitizeTemplateParam(safe(rb.getWhatWasAchieved())),
+                sanitizeTemplateParam(actionsSummary)
+        );
+    }
+
+    /**
+     * Resolves the officer's human-readable Designation (e.g. "M&E Officer") instead of
+     * a system role code (e.g. "DEPARTMENT_HEAD", "STAFF_OFFICER").
+     */
+    private String resolveOfficerDesignation(OutOfOfficeNotification n) {
+        if (n == null) {
+            return "";
+        }
+        String raw = n.getOfficerRole() != null ? n.getOfficerRole().trim() : "";
+        if (!raw.isEmpty() && !isSystemRoleCode(raw)) {
+            return raw;
+        }
+        if (n.getStaffMemberId() != null) {
+            StaffMember staff = staffMemberRepository
+                    .findByIdAndRecordStatusNot(n.getStaffMemberId(), RecordStatus.DELETED)
+                    .orElse(null);
+            if (staff != null && staff.getDesignation() != null && !staff.getDesignation().isBlank()) {
+                return staff.getDesignation().trim();
+            }
+            UserAccount user = userAccountRepository
+                    .findByIdAndRecordStatusNot(n.getStaffMemberId(), RecordStatus.DELETED)
+                    .orElse(null);
+            if (user != null && user.getDesignation() != null && !user.getDesignation().isBlank()) {
+                return user.getDesignation().trim();
+            }
+        }
+        String officerName = n.getOfficerName() != null ? n.getOfficerName().trim() : "";
+        String normPhone = digitsOnly(n.getContactPhone());
+        for (UserAccount u : userAccountRepository.findAllByRecordStatusNotOrderByCreatedAtDesc(RecordStatus.DELETED)) {
+            boolean idMatch = n.getStaffMemberId() != null && n.getStaffMemberId().equals(u.getStaffId());
+            boolean nameMatch = !officerName.isEmpty() && u.getFullName() != null
+                    && officerName.equalsIgnoreCase(u.getFullName().trim());
+            boolean phoneMatch = normPhone.length() >= 7 && normPhone.equals(digitsOnly(u.getPhone()));
+            if ((idMatch || nameMatch || phoneMatch) && u.getDesignation() != null && !u.getDesignation().isBlank()) {
+                return u.getDesignation().trim();
+            }
+        }
+        for (StaffMember s : staffMemberRepository.findAllByRecordStatusNotOrderBySurnameAscLastNameAsc(RecordStatus.DELETED)) {
+            String full1 = ((s.getSurname() != null ? s.getSurname() : "") + " "
+                    + (s.getLastName() != null ? s.getLastName() : "")).trim();
+            String full2 = ((s.getLastName() != null ? s.getLastName() : "") + " "
+                    + (s.getSurname() != null ? s.getSurname() : "")).trim();
+            boolean nameMatch = !officerName.isEmpty()
+                    && (officerName.equalsIgnoreCase(full1) || officerName.equalsIgnoreCase(full2));
+            boolean phoneMatch = normPhone.length() >= 7 && normPhone.equals(digitsOnly(s.getPhone()));
+            if ((nameMatch || phoneMatch) && s.getDesignation() != null && !s.getDesignation().isBlank()) {
+                return s.getDesignation().trim();
+            }
+        }
+        return "-";
+    }
+
+    private boolean isSystemRoleCode(String value) {
+        String upper = value.trim().toUpperCase(Locale.ROOT);
+        return "STAFF_OFFICER".equals(upper)
+                || "UNIT_HEAD".equals(upper)
+                || "DEPARTMENT_HEAD".equals(upper)
+                || "OVERALL_HEAD".equals(upper)
+                || "ADMIN".equals(upper)
+                || "SUPERVISOR".equals(upper)
+                || "STAFF".equals(upper);
+    }
+
+    private String sanitizeTemplateParam(String value) {
+        if (value == null || value.isBlank()) {
+            return "N/A";
+        }
+        return value.replaceAll("[\\r\\n\\t]+", " ")
+                .replaceAll(" {2,}", " ")
+                .trim();
     }
 
     private void savePdfToLocalOutbox(byte[] pdfBytes, String pdfFilename) {
@@ -943,9 +1163,13 @@ public class SupervisorNotificationServiceImpl implements SupervisorNotification
                 : (metaTemplateName != null && !metaTemplateName.isBlank()
                 ? metaTemplateName.trim()
                 : "hello_world");
-        String resolvedLang = metaLanguageCode != null && !metaLanguageCode.isBlank()
+        String resolvedLang = (overallHeadTemplateName != null
+                && overallHeadTemplateName.trim().equalsIgnoreCase(resolvedTemplate)
+                && overallHeadLanguageCode != null && !overallHeadLanguageCode.isBlank())
+                ? overallHeadLanguageCode.trim()
+                : (metaLanguageCode != null && !metaLanguageCode.isBlank()
                 ? metaLanguageCode.trim()
-                : "en_US";
+                : "en_US");
 
         // 1. Primary: Dispatch directly to standalone DigitalOcean WhatsApp Relay Service (/api/v1/whatsapp/send)
         if (whatsAppServiceEnabled && whatsAppServiceBaseUrl != null && !whatsAppServiceBaseUrl.isBlank()) {

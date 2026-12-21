@@ -164,9 +164,13 @@ fun AttendanceScreen(
                 } else {
                     Button(
                         onClick = {
+                            if (workLocation.isBlank()) {
+                                android.widget.Toast.makeText(ctx, "Please enter your work location", android.widget.Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
                             isClocking = true
                             scope.launch {
-                                AttendanceRepository.clockIn(workLocation.ifBlank { "Plot 12, Industrial Area, Kampala" })
+                                AttendanceRepository.clockIn(workLocation.trim())
                                 isClocking = false
                                 android.widget.Toast.makeText(ctx, "Clocked-in to shift!", android.widget.Toast.LENGTH_SHORT).show()
                             }
