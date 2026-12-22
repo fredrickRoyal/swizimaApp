@@ -572,21 +572,8 @@ fun CreateOutOfOfficeScreen(
                                 )
                             }
 
-                            // Supervisor Dropdown or Auto-Approval Notice
-                            if (isDeptOrUnitHead) {
-                                Card(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E9)),
-                                    shape = RoundedCornerShape(12.dp),
-                                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-                                ) {
-                                    Column(modifier = Modifier.padding(14.dp)) {
-                                        Text("Unit Head Auto-Approval Enabled", fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32), fontSize = 14.sp)
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text("As a Unit Head / Supervisor, your notification is auto-approved and will show as Currently Away.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF1B5E20))
-                                    }
-                                }
-                            } else {
+                            // Supervisor Dropdown (shown for non-Unit Head staff)
+                            if (!isDeptOrUnitHead) {
                                 ExposedDropdownMenuBox(
                                     expanded = expandedSupervisorDropdown,
                                     onExpandedChange = { expandedSupervisorDropdown = !expandedSupervisorDropdown }
@@ -1092,6 +1079,15 @@ fun CreateOutOfOfficeScreen(
                         Text(errorMessage!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                     }
 
+                    val isStaffOfficer = profile.role.equals("STAFF_OFFICER", ignoreCase = true) ||
+                            profile.role.equals("OFFICER", ignoreCase = true)
+                    val submitButtonLabel = when {
+                        isSubmitting -> "Submitting..."
+                        isDeptOrUnitHead -> "Submit"
+                        isStaffOfficer -> "Submit for approval"
+                        else -> "Submit Notification"
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1099,11 +1095,13 @@ fun CreateOutOfOfficeScreen(
                         OutlinedButton(
                             onClick = { currentStep = 1 },
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(if (isDeptOrUnitHead) 1f else 0.85f)
                                 .height(52.dp),
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text("Back to Step 1", fontWeight = FontWeight.Bold)
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Back", fontWeight = FontWeight.Bold)
                         }
 
                         Button(
@@ -1118,13 +1116,13 @@ fun CreateOutOfOfficeScreen(
                             enabled = isStep2Valid && !isSubmitting,
                             colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(if (isDeptOrUnitHead) 1f else 1.35f)
                                 .height(52.dp),
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (isSubmitting) "Submitting..." else "Submit Notification", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(submitButtonLabel, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
                         }
                     }
                 }

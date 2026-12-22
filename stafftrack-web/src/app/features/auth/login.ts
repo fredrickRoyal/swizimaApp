@@ -865,7 +865,7 @@ import { Icon } from '../../shared/icon/icon';
               </div>
 
               <div class="field">
-                <label for="reg-lastname">Last Name *</label>
+                <label for="reg-lastname">Given Name *</label>
                 <input
                   id="reg-lastname"
                   name="lastName"
@@ -1404,7 +1404,7 @@ export class Login implements OnDestroy {
       return;
     }
     if (!lastName) {
-      this.registerError.set('Please enter your last name.');
+      this.registerError.set('Please enter your given name.');
       return;
     }
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {

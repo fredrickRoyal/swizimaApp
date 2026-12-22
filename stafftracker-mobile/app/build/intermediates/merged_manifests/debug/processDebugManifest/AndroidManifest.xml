@@ -36,7 +36,7 @@
         android:debuggable="true"
         android:extractNativeLibs="false"
         android:icon="@drawable/ic_stafftrack_logo"
-        android:label="StaffTracker"
+        android:label="@string/app_name"
         android:roundIcon="@drawable/ic_stafftrack_logo"
         android:supportsRtl="true"
         android:theme="@style/Theme.StaffTracker"
@@ -44,7 +44,7 @@
         <activity
             android:name="com.swizima.stafftracker.MainActivity"
             android:exported="true"
-            android:label="StaffTracker"
+            android:label="@string/app_name"
             android:theme="@style/Theme.StaffTracker"
             android:windowSoftInputMode="adjustResize" >
             <intent-filter>

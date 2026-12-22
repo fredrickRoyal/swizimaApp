@@ -799,7 +799,7 @@ fun ReportBackScreen(
                 ) {
                     Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (isSubmitting) "Saving..." else "Save Report Back & Actions", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(if (isSubmitting) "Submitting..." else "Submit Report", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
             }
         }

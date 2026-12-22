@@ -71,8 +71,8 @@
 37-->INJECTED
 38        android:icon="@drawable/ic_stafftrack_logo"
 38-->/home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/src/main/AndroidManifest.xml:17:9-52
-39        android:label="StaffTracker"
-39-->/home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/src/main/AndroidManifest.xml:18:9-37
+39        android:label="@string/app_name"
+39-->/home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/src/main/AndroidManifest.xml:18:9-41
 40        android:roundIcon="@drawable/ic_stafftrack_logo"
 40-->/home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/src/main/AndroidManifest.xml:19:9-57
 41        android:supportsRtl="true"
@@ -87,8 +87,8 @@
 45-->/home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/src/main/AndroidManifest.xml:24:13-41
 46            android:exported="true"
 46-->/home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/src/main/AndroidManifest.xml:25:13-36
-47            android:label="StaffTracker"
-47-->/home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/src/main/AndroidManifest.xml:26:13-41
+47            android:label="@string/app_name"
+47-->/home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/src/main/AndroidManifest.xml:26:13-45
 48            android:theme="@style/Theme.StaffTracker"
 48-->/home/kasoma/swizima/Projects/Swizima/swizimaApp/stafftracker-mobile/app/src/main/AndroidManifest.xml:27:13-54
 49            android:windowSoftInputMode="adjustResize" >

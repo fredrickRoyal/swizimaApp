@@ -23,7 +23,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -34,10 +33,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +52,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,22 +87,27 @@ fun OutOfOfficeScreen(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val isSupervisor = profile.role.equals("DEPARTMENT_HEAD", ignoreCase = true) ||
-            profile.role.equals("UNIT_HEAD", ignoreCase = true) ||
+    val isUnitHead = profile.isUnitHead
+    val isSupervisor = isUnitHead ||
             profile.role.equals("OVERALL_HEAD", ignoreCase = true) ||
             profile.role.equals("SUPER_ADMIN", ignoreCase = true)
+    val isStaffOfficer = profile.role.equals("STAFF_OFFICER", ignoreCase = true) ||
+            profile.role.equals("OFFICER", ignoreCase = true)
+
+    val outOfOfficeTitle = if (isUnitHead) "Staff out of office" else "Out of office notifications"
+    val myNotificationsTitle = if (isUnitHead) "Submit Notification" else "My Notifications"
 
     var isInitialLoading by remember { mutableStateOf(OutOfOfficeRepository.notifications.isEmpty()) }
     var isRefreshing by remember { mutableStateOf(false) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
+    var hasAutoOpenedCreate by rememberSaveable(profile.staffId) { mutableStateOf(false) }
     var selectedFilter by remember(defaultFilter) { mutableStateOf(defaultFilter) }
-    var expandedFilterDropdown by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
     var pendingDecisionTarget by remember { mutableStateOf<Pair<OutOfOfficeNotification, String>?>(null) }
 
-    suspend fun fetchNotifications() {
-        OutOfOfficeRepository.refreshFromApi(
+    suspend fun fetchNotifications(): Boolean {
+        val success = OutOfOfficeRepository.refreshFromApi(
             role = if (profile.role.contains("ADMIN", ignoreCase = true)) "SUPER_ADMIN" else profile.role,
             staffMemberId = profile.staffId,
             officerName = profile.fullName,
@@ -113,6 +115,7 @@ fun OutOfOfficeScreen(
             callerPhone = profile.phone
         )
         refreshTrigger++
+        return success
     }
 
     fun refreshData() {
@@ -133,36 +136,60 @@ fun OutOfOfficeScreen(
         isInitialLoading = showInitialLoader
         isRefreshing = !showInitialLoader
         try {
-            fetchNotifications()
+            val success = fetchNotifications()
+            if (success && isStaffOfficer && defaultFilter != "MY_REQUESTS" && !hasAutoOpenedCreate) {
+                val hasPendingNotification = OutOfOfficeRepository.notifications.any { item ->
+                    val isMine = item.staffMemberId == profile.staffId ||
+                            item.officerName.equals(profile.fullName, ignoreCase = true)
+                    val isPending = item.status == OutOfOfficeStatus.PENDING_APPROVAL ||
+                            item.unitHeadApprovalStatus == UnitHeadApprovalStatus.PENDING_UNIT_HEAD
+                    isMine && isPending
+                }
+                if (!hasPendingNotification) {
+                    hasAutoOpenedCreate = true
+                    onNavigateToCreate()
+                }
+            }
         } finally {
             isInitialLoading = false
             isRefreshing = false
         }
     }
 
-    val filteredNotifications = remember(selectedFilter, searchQuery, refreshTrigger, OutOfOfficeRepository.notifications.size) {
-        val baseList = if (selectedFilter == "MY_REQUESTS") {
-            OutOfOfficeRepository.notifications
+    fun isCreatedByCurrentUser(item: OutOfOfficeNotification): Boolean {
+        return item.staffMemberId == profile.staffId ||
+                item.officerName.equals(profile.fullName, ignoreCase = true)
+    }
+
+    val baseNotifications = remember(defaultFilter, refreshTrigger, OutOfOfficeRepository.notifications.size) {
+        if (defaultFilter == "MY_REQUESTS") {
+            OutOfOfficeRepository.notifications.toList()
         } else {
-            OutOfOfficeRepository.notifications.filter { 
-                it.staffMemberId == profile.staffId || it.officerName.equals(profile.fullName, ignoreCase = true) 
-            }
+            OutOfOfficeRepository.notifications.filter { isCreatedByCurrentUser(it) }
         }
-        
+    }
+
+    val currentlyAwayCount = remember(baseNotifications, profile.staffId, profile.fullName) {
+        baseNotifications.count {
+            it.status == OutOfOfficeStatus.ACTIVE_AWAY && isCreatedByCurrentUser(it)
+        }
+    }
+
+    val filteredNotifications = remember(selectedFilter, searchQuery, baseNotifications, profile.staffId, profile.fullName) {
         val statusFiltered = when (selectedFilter) {
-            "MY_REQUESTS" -> baseList.filter {
-                (it.unitHeadSupervisorId == profile.staffId ||
-                        it.unitHeadName.equals(profile.fullName, ignoreCase = true) ||
-                        it.status == OutOfOfficeStatus.PENDING_APPROVAL ||
-                        it.unitHeadApprovalStatus == UnitHeadApprovalStatus.PENDING_UNIT_HEAD) &&
-                        (it.unitHeadApprovalStatus == UnitHeadApprovalStatus.PENDING_UNIT_HEAD || it.status == OutOfOfficeStatus.PENDING_APPROVAL)
+            "MY_REQUESTS" -> baseNotifications.filter {
+                it.status == OutOfOfficeStatus.PENDING_APPROVAL ||
+                        it.unitHeadApprovalStatus == UnitHeadApprovalStatus.PENDING_UNIT_HEAD ||
+                        it.status == OutOfOfficeStatus.ACTIVE_AWAY
             }
-            "AWAY" -> baseList.filter { it.status == OutOfOfficeStatus.ACTIVE_AWAY }
-            "PENDING" -> baseList.filter {
+            "AWAY" -> baseNotifications.filter {
+                it.status == OutOfOfficeStatus.ACTIVE_AWAY && isCreatedByCurrentUser(it)
+            }
+            "PENDING" -> baseNotifications.filter {
                 it.status == OutOfOfficeStatus.PENDING_APPROVAL || it.unitHeadApprovalStatus == UnitHeadApprovalStatus.PENDING_UNIT_HEAD
             }
-            "RETURNED" -> baseList.filter { it.status == OutOfOfficeStatus.RETURNED || it.reportBack != null }
-            else -> baseList
+            "RETURNED" -> baseNotifications.filter { it.status == OutOfOfficeStatus.RETURNED || it.reportBack != null }
+            else -> baseNotifications
         }
 
         if (searchQuery.isBlank()) {
@@ -258,7 +285,7 @@ fun OutOfOfficeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (selectedFilter == "MY_REQUESTS") "Out of office notifications" else "My Notifications",
+                    text = if (defaultFilter == "MY_REQUESTS") outOfOfficeTitle else myNotificationsTitle,
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                     color = TextPrimaryNavy
                 )
@@ -275,69 +302,52 @@ fun OutOfOfficeScreen(
                 }
             }
 
-            // Filter Dropdown Row
-            ExposedDropdownMenuBox(
-                expanded = expandedFilterDropdown,
-                onExpandedChange = { expandedFilterDropdown = !expandedFilterDropdown },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                val selectedLabel = when (selectedFilter) {
-                    "MY_REQUESTS" -> "Out of Office Notifications"
-                    "AWAY" -> "Currently Away"
-                    "PENDING" -> "Pending Approval"
-                    "RETURNED" -> "Returned"
-                    else -> "All Notifications"
-                }
-
-                OutlinedTextField(
-                    value = selectedLabel,
-                    onValueChange = {},
-                    readOnly = true,
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedFilterDropdown) },
-                    leadingIcon = { Icon(Icons.Default.FilterList, contentDescription = "Filter", tint = NavyPrimary, modifier = Modifier.size(18.dp)) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        unfocusedContainerColor = Color.White,
-                        focusedContainerColor = Color.White,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                        focusedBorderColor = NavyPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .menuAnchor()
-                )
-
-                ExposedDropdownMenu(
-                    expanded = expandedFilterDropdown,
-                    onDismissRequest = { expandedFilterDropdown = false }
-                ) {
-                    val filterOptions = if (defaultFilter == "MY_REQUESTS" && isSupervisor) {
-                        listOf(
-                            "MY_REQUESTS" to "Out of Office Notifications",
-                            "AWAY" to "Currently Away",
-                            "PENDING" to "Pending Approval",
-                            "RETURNED" to "Returned",
-                            "ALL" to "All Notifications"
-                        )
+            // Pending Reports Button Row (Loads Currently Away notifications)
+            val showingCurrentlyAway = selectedFilter == "AWAY"
+            val pendingReportsLabel = if (currentlyAwayCount > 0) {
+                "Pending Reports ($currentlyAwayCount)"
+            } else {
+                "Pending Reports"
+            }
+            Button(
+                onClick = {
+                    if (showingCurrentlyAway) {
+                        selectedFilter = defaultFilter
                     } else {
-                        listOf(
-                            "AWAY" to "Currently Away",
-                            "PENDING" to "Pending Approval",
-                            "RETURNED" to "Returned",
-                            "ALL" to "All Notifications"
-                        )
+                        selectedFilter = "AWAY"
+                        refreshData()
                     }
-                    filterOptions.forEach { (key, label) ->
-                        DropdownMenuItem(
-                            text = { Text(label, fontWeight = if (selectedFilter == key) FontWeight.Bold else FontWeight.Normal, fontSize = 13.sp) },
-                            onClick = {
-                                selectedFilter = key
-                                expandedFilterDropdown = false
-                            }
-                        )
-                    }
+                },
+                enabled = !isRefreshing && !isInitialLoading,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (showingCurrentlyAway) Color(0xFFBF360C) else Color(0xFFE65100),
+                    contentColor = Color.White,
+                    disabledContainerColor = Color(0xFFE65100).copy(alpha = 0.5f),
+                    disabledContentColor = Color.White.copy(alpha = 0.8f)
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Icon(
+                    Icons.Default.RateReview,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = pendingReportsLabel,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+                if (showingCurrentlyAway) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "Clear Pending Reports filter",
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
 

@@ -14,7 +14,12 @@ data class StaffProfile(
     val department: String = "",
     val organizationName: String = "",
     val loginMode: String = "email"
-)
+) {
+    val isUnitHead: Boolean
+        get() = role.equals("UNIT_HEAD", ignoreCase = true) ||
+                role.equals("DEPARTMENT_HEAD", ignoreCase = true) ||
+                role.equals("DEPARTMENT_UNIT_HEAD", ignoreCase = true)
+}
 
 data class OtpChallengeInfo(
     val otpReference: String,
